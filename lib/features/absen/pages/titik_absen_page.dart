@@ -1,0 +1,881 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:latlong2/latlong.dart';
+import '../../../core/theme/app_colors.dart';
+import '../../../core/database/user_database.dart';
+import '../../../core/services/attendance_service.dart';
+
+/// Halaman Titik Absen: peta OSM full-screen dengan pin marker di tengah.
+/// Geser peta untuk memilih titik, lalu tekan tombol pengajuan untuk
+/// mengajukan titik lokasi absensi baru (masuk ke Portal untuk disetujui).
+class TitikAbsenPage extends StatefulWidget {
+  const TitikAbsenPage({super.key});
+
+  @override
+  State<TitikAbsenPage> createState() => _TitikAbsenPageState();
+}
+
+class _TitikAbsenPageState extends State<TitikAbsenPage> {
+  final MapController _mapController = MapController();
+  StreamSubscription<Position>? _positionStream;
+
+  static const _defaultCenter = LatLng(-6.9175, 107.6191); // Fallback Bandung
+  static const double _initialZoom = 16.5;
+
+  LatLng _center = _defaultCenter;
+  Position? _userPosition;
+  bool _isLocating = true;
+  String? _locationError;
+
+  @override
+  void initState() {
+    super.initState();
+    _initLocation();
+  }
+
+  @override
+  void dispose() {
+    _positionStream?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _initLocation() async {
+    if (mounted) {
+      setState(() {
+        _isLocating = true;
+        _locationError = null;
+      });
+    }
+
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) {
+        if (mounted) setState(() => _locationError = 'Layanan lokasi tidak aktif. Aktifkan GPS Anda.');
+        return;
+      }
+
+      LocationPermission permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        if (mounted) setState(() => _locationError = 'Izin lokasi ditolak. Aktifkan izin lokasi di pengaturan aplikasi.');
+        return;
+      }
+
+      // 1) Posisi cepat dari cache provider (GPS/WiFi/BTS terakhir) agar
+      //    peta langsung menunjuk posisi kita tanpa menunggu first fix.
+      try {
+        final last = await Geolocator.getLastKnownPosition();
+        if (last != null) _applyPosition(last, moveMap: true);
+      } catch (_) {}
+
+      // 2) Posisi akurat: high (GPS + WiFi/BTS via fused provider), fallback
+      //    medium/low (coarse via jaringan) bila GPS lambat fix.
+      Position? best;
+      for (final accuracy in [LocationAccuracy.high, LocationAccuracy.medium, LocationAccuracy.low]) {
+        try {
+          final p = await Geolocator.getCurrentPosition(
+            locationSettings: LocationSettings(
+              accuracy: accuracy,
+              timeLimit: const Duration(seconds: 12),
+            ),
+          );
+          best = p;
+          _applyPosition(p, moveMap: true);
+          break;
+        } catch (_) {
+          continue;
+        }
+      }
+
+      if (best == null && _userPosition == null) {
+        if (mounted) {
+          setState(() => _locationError = 'Gagal mengambil lokasi. Pastikan GPS aktif lalu coba lagi.');
+        }
+        return;
+      }
+
+      // 3) Stream update berkelanjutan: akurasi terus membaik selama halaman
+      //    terbuka (fused GPS + WiFi + BTS), marker & info ikut terupdate.
+      _positionStream?.cancel();
+      _positionStream = Geolocator.getPositionStream(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          distanceFilter: 3,
+        ),
+      ).listen(
+        (p) => _applyPosition(p, moveMap: false),
+        onError: (_) {},
+      );
+    } catch (e) {
+      if (mounted) setState(() => _locationError = 'Gagal mengambil lokasi: $e');
+    } finally {
+      if (mounted) setState(() => _isLocating = false);
+    }
+  }
+
+  void _applyPosition(Position pos, {required bool moveMap}) {
+    if (!mounted) return;
+    setState(() {
+      _userPosition = pos;
+      _locationError = null;
+      _center = LatLng(pos.latitude, pos.longitude);
+    });
+    try {
+      if (moveMap) {
+        _mapController.move(LatLng(pos.latitude, pos.longitude), _initialZoom);
+      }
+    } catch (_) {}
+  }
+
+  void _recenterToUser() {
+    if (_userPosition == null) return;
+    _mapController.move(
+      LatLng(_userPosition!.latitude, _userPosition!.longitude),
+      _initialZoom,
+    );
+  }
+
+  void _openRequestForm() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => _TitikAbsenRequestFormPage(
+          lat: _center.latitude,
+          lng: _center.longitude,
+          gpsAccuracy: _userPosition?.accuracy,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Stack(
+        children: [
+          // Peta OSM full screen
+          FlutterMap(
+            mapController: _mapController,
+            options: MapOptions(
+              initialCenter: _center,
+              initialZoom: _initialZoom,
+              interactionOptions: const InteractionOptions(
+                flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+              ),
+              onPositionChanged: (camera, hasGesture) {
+                if (hasGesture) setState(() => _center = camera.center);
+              },
+            ),
+            children: [
+              TileLayer(
+                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                userAgentPackageName: 'com.envieo.ess',
+                tileProvider: _CachedTileProvider(),
+              ),
+              if (_userPosition != null)
+                MarkerLayer(
+                  markers: [
+                    Marker(
+                      point: LatLng(_userPosition!.latitude, _userPosition!.longitude),
+                      width: 44,
+                      height: 44,
+                      child: const _UserLocationDot(),
+                    ),
+                  ],
+                ),
+              const RichAttributionWidget(
+                attributions: [TextSourceAttribution('© OpenStreetMap contributors')],
+              ),
+            ],
+          ),
+
+          // Pin marker di tengah peta (titik panduan posisi)
+          IgnorePointer(
+            child: Center(
+              child: Transform.translate(
+                offset: const Offset(0, -30),
+                child: const _CenterPin(),
+              ),
+            ),
+          ),
+
+          // Panel atas: kotak koordinat + info sinyal GPS
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: _locationInfoCard(),
+              ),
+            ),
+          ),
+
+          // Footer: [back chevron] [tombol pengajuan] [recenter lokasi]
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      'Geser peta agar pin tepat di titik yang diinginkan',
+                      style: TextStyle(fontSize: 9, color: AppColors.textHint),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        // Tombol back chevron — samping kiri tombol pengajuan
+                        Container(
+                          decoration: BoxDecoration(
+                            color: AppColors.surface,
+                            border: Border.all(color: AppColors.border),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: IconButton(
+                            onPressed: () => Navigator.pop(context),
+                            icon: const Icon(Icons.chevron_left_rounded, size: 26, color: AppColors.textPrimary),
+                            tooltip: 'Kembali',
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            onPressed: _openRequestForm,
+                            icon: const Icon(Icons.add_location_alt_rounded, size: 18),
+                            label: const Text(
+                              'Pengajuan Titik Absen',
+                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.primary,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(vertical: 14),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                              elevation: 4,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        // Tombol arahkan ke titik kita (recenter GPS) — kanan tombol pengajuan
+                        Container(
+                          decoration: BoxDecoration(
+                            color: AppColors.surface,
+                            border: Border.all(color: AppColors.border),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: IconButton(
+                            onPressed: _recenterToUser,
+                            icon: const Icon(Icons.my_location_rounded, size: 20, color: AppColors.textPrimary),
+                            tooltip: 'Arahkan ke titik saya',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+
+          // Overlay loading / error lokasi
+          if (_isLocating || _locationError != null)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Container(
+                  color: Colors.black.withValues(alpha: _isLocating ? 0.15 : 0.5),
+                  alignment: Alignment.center,
+                  padding: const EdgeInsets.all(32),
+                  child: _isLocating
+                      ? const CircularProgressIndicator(color: AppColors.primary)
+                      : _locationErrorPanel(),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+  Widget _locationErrorPanel() {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Icon(Icons.location_disabled_rounded, size: 44, color: Colors.white),
+        const SizedBox(height: 10),
+        Text(
+          _locationError ?? '',
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 12, color: Colors.white, height: 1.4),
+        ),
+        const SizedBox(height: 14),
+        ElevatedButton.icon(
+          onPressed: () {
+            setState(() {
+              _isLocating = true;
+              _locationError = null;
+            });
+            _initLocation();
+          },
+          icon: const Icon(Icons.refresh_rounded, size: 18),
+          label: const Text('Coba lagi'),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.primary,
+            foregroundColor: Colors.white,
+          ),
+        ),
+        if (_locationError?.contains('izin') == true || _locationError?.contains('aktif') == true)
+          TextButton.icon(
+            onPressed: () => Geolocator.openAppSettings(),
+            icon: const Icon(Icons.settings_rounded, size: 16, color: Colors.white),
+            label: const Text('Buka Pengaturan', style: TextStyle(color: Colors.white, fontSize: 12)),
+          ),
+      ],
+    );
+  }
+
+  /// Kotak info lokasi ringkas — tampil di bagian ATAS peta.
+  /// Satu baris: koordinat + akurasi, dengan badge sinyal di kanan.
+  Widget _locationInfoCard() {
+    final pos = _userPosition;
+    final quality = _signalQuality(pos?.accuracy);
+    final qualityColor = _signalColor(quality);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: AppColors.surface.withValues(alpha: 0.95),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.border.withValues(alpha: 0.7)),
+        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.08), blurRadius: 6, offset: const Offset(0, 2))],
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.gps_fixed_rounded, size: 14, color: AppColors.primary),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              pos != null
+                  ? '${pos.latitude.toStringAsFixed(6)}, ${pos.longitude.toStringAsFixed(6)}'
+                  : 'Mengambil lokasi...',
+              style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w800, color: AppColors.textPrimary),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          if (pos?.isMocked == true) ...[
+            const SizedBox(width: 6),
+            const Text(
+              'Fake GPS!',
+              style: TextStyle(fontSize: 9, fontWeight: FontWeight.w800, color: Color(0xFFDC2626)),
+            ),
+            const SizedBox(width: 6),
+          ],
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: qualityColor.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 5, height: 5,
+                  decoration: BoxDecoration(color: qualityColor, shape: BoxShape.circle),
+                ),
+                const SizedBox(width: 3),
+                Text(
+                  _isLocating && pos == null
+                      ? 'Mencari...'
+                      : '±${(pos?.accuracy ?? 0).toStringAsFixed(0)} m',
+                  style: TextStyle(fontSize: 8.5, fontWeight: FontWeight.w800, color: qualityColor),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Map<String, String> _signalQuality(double? accuracy) {
+    if (accuracy == null) return {'label': 'Mencari'};
+    if (accuracy <= 10) return {'label': 'Baik'};
+    if (accuracy <= 25) return {'label': 'Cukup'};
+    return {'label': 'Lemah'};
+  }
+
+  Color _signalColor(Map<String, String> quality) {
+    switch (quality['label']) {
+      case 'Baik':
+        return const Color(0xFF22C55E);
+      case 'Cukup':
+        return const Color(0xFFF59E0B);
+      case 'Mencari':
+        return AppColors.textHint;
+      default:
+        return const Color(0xFFDC2626);
+    }
+  }
+}
+
+// ── Widget kecil ─────────────────────────────────────────────────────
+
+/// Pin marker di tengah peta.
+class _CenterPin extends StatelessWidget {
+  const _CenterPin();
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Icon(Icons.location_on_rounded, size: 46, color: AppColors.error),
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(
+            color: AppColors.error.withValues(alpha: 0.3),
+            shape: BoxShape.circle,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Titik lokasi GPS user di peta.
+class _UserLocationDot extends StatelessWidget {
+  const _UserLocationDot();
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Container(
+        width: 18,
+        height: 18,
+        decoration: BoxDecoration(
+          color: const Color(0xFF3B82F6),
+          shape: BoxShape.circle,
+          border: Border.all(color: Colors.white, width: 3),
+          boxShadow: [
+            BoxShadow(color: const Color(0xFF3B82F6).withValues(alpha: 0.4), blurRadius: 8, spreadRadius: 3),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Tile OSM dengan cache disk via cached_network_image (regulasi OSM:
+/// UserAgent + attribution tetap disertakan di TileLayer).
+class _CachedTileProvider extends TileProvider {
+  _CachedTileProvider();
+
+  @override
+  ImageProvider getImage(TileCoordinates coordinates, TileLayer options) {
+    return CachedNetworkImageProvider(getTileUrl(coordinates, options));
+  }
+}
+
+// ── Form Pengajuan Titik Absen ──────────────────────────────────────
+
+class _TitikAbsenRequestFormPage extends StatefulWidget {
+  final double lat;
+  final double lng;
+  final double? gpsAccuracy;
+
+  const _TitikAbsenRequestFormPage({
+    required this.lat,
+    required this.lng,
+    this.gpsAccuracy,
+  });
+
+  @override
+  State<_TitikAbsenRequestFormPage> createState() => _TitikAbsenRequestFormPageState();
+}
+
+class _TitikAbsenRequestFormPageState extends State<_TitikAbsenRequestFormPage> {
+  final _formKey = GlobalKey<FormState>();
+  final _namaLokasiController = TextEditingController();
+  final _picController = TextEditingController();
+  final _phoneController = TextEditingController();
+  final _keteranganController = TextEditingController();
+
+  Map<String, dynamic>? _userData;
+  bool _isSubmitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadUserData();
+  }
+
+  @override
+  void dispose() {
+    _namaLokasiController.dispose();
+    _picController.dispose();
+    _phoneController.dispose();
+    _keteranganController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadUserData() async {
+    final user = await UserDatabase.getUser();
+    if (user != null && mounted) {
+      setState(() => _userData = user);
+    }
+  }
+
+  String? _unitBisnisNama() {
+    final ub = _userData?['unit_bisnis'];
+    if (ub is Map<String, dynamic>) return ub['nama']?.toString();
+    return null;
+  }
+
+  String? _wilayahNama() {
+    final w = _userData?['wilayah'];
+    if (w is Map<String, dynamic>) return w['nama']?.toString();
+    return null;
+  }
+
+  String? _cabangNama() {
+    final c = _userData?['cabang'];
+    if (c is Map<String, dynamic>) return c['nama']?.toString();
+    return null;
+  }
+
+
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
+
+    setState(() => _isSubmitting = true);
+
+    final unitBisnis = _userData?['unit_bisnis'];
+    final wilayah = _userData?['wilayah'];
+    final cabang = _userData?['cabang'];
+
+    final result = await attendanceService.requestLocation(
+      lat: widget.lat,
+      lng: widget.lng,
+      namaLokasi: _namaLokasiController.text.trim(),
+      pic: _picController.text.trim(),
+      phone: _phoneController.text.trim(),
+      keterangan: _keteranganController.text.trim(),
+      gpsAccuracy: widget.gpsAccuracy,
+      idOrganisasi: unitBisnis is Map<String, dynamic> ? unitBisnis['id'] : null,
+      idWilayah: wilayah is Map<String, dynamic> ? wilayah['id']?.toString() : null,
+      idCabang: cabang is Map<String, dynamic> ? cabang['id']?.toString() : null,
+    );
+
+    if (!mounted) return;
+    setState(() => _isSubmitting = false);
+
+    if (result.success) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Row(
+            children: [
+              Icon(Icons.check_circle_rounded, color: Color(0xFF22C55E), size: 22),
+              SizedBox(width: 8),
+              Text('Pengajuan Terkirim', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            ],
+          ),
+          content: Text(
+            result.message.isNotEmpty
+                ? result.message
+                : 'Titik absensi berhasil diajukan. Menunggu persetujuan admin.',
+            style: const TextStyle(fontSize: 13, height: 1.4),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('OK', style: TextStyle(fontWeight: FontWeight.w700)),
+            ),
+          ],
+        ),
+      );
+      if (mounted) Navigator.pop(context);
+    } else {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(result.message.isNotEmpty ? result.message : 'Gagal mengirim pengajuan'),
+          backgroundColor: AppColors.error,
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        ),
+      );
+      setState(() => _isSubmitting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      body: Column(
+        children: [
+          _buildHeader(),
+          Expanded(
+            child: Form(
+              key: _formKey,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _infoSection(
+                      title: 'Titik Koordinat Terpilih',
+                      icon: Icons.gps_fixed_rounded,
+                      child: Row(
+                        children: [
+                          Expanded(child: _infoField('Latitude', widget.lat.toStringAsFixed(6))),
+                          const SizedBox(width: 12),
+                          Expanded(child: _infoField('Longitude', widget.lng.toStringAsFixed(6))),
+                          if (widget.gpsAccuracy != null) ...[
+                            const SizedBox(width: 12),
+                            Expanded(child: _infoField('Akurasi', '±${widget.gpsAccuracy!.toStringAsFixed(0)} m')),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    _infoSection(
+                      title: 'Data Otomatis dari Profil',
+                      icon: Icons.badge_outlined,
+                      child: Column(
+                        children: [
+                          _autoRow('Unit Bisnis', _unitBisnisNama()),
+                          _autoRow('Wilayah', _wilayahNama()),
+                          _autoRow('Cabang', _cabangNama()),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    const Text('Input Data', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
+                    const SizedBox(height: 10),
+                    _textField(
+                      controller: _namaLokasiController,
+                      label: 'Nama Lokasi',
+                      hint: 'Contoh: Gudang Cisaranten Kidul',
+                      icon: Icons.location_on_outlined,
+                      textCapitalization: TextCapitalization.sentences,
+                      validator: (v) => (v == null || v.trim().isEmpty) ? 'Nama lokasi wajib diisi' : null,
+                    ),
+                    const SizedBox(height: 10),
+                    _textField(
+                      controller: _picController,
+                      label: 'Nama Kontak',
+                      hint: 'Nama person in charge',
+                      icon: Icons.person_outline_rounded,
+                      textCapitalization: TextCapitalization.words,
+                      validator: (v) => (v == null || v.trim().isEmpty) ? 'Nama kontak wajib diisi' : null,
+                    ),
+                    const SizedBox(height: 10),
+                    _textField(
+                      controller: _phoneController,
+                      label: 'No. Telp / WA',
+                      hint: '08xxxxxxxxxx',
+                      icon: Icons.phone_outlined,
+                      keyboardType: TextInputType.phone,
+                      validator: (v) => (v == null || v.trim().isEmpty) ? 'No. telp / WA wajib diisi' : null,
+                    ),
+                    const SizedBox(height: 10),
+                    _textField(
+                      controller: _keteranganController,
+                      label: 'Keterangan',
+                      hint: 'Keterangan tambahan (opsional)',
+                      icon: Icons.notes_rounded,
+                      maxLines: 3,
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      '* wajib diisi',
+                      style: TextStyle(fontSize: 9, color: AppColors.textHint),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          _buildFooter(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHeader() {
+    // Tombol back tidak lagi di header — sudah dipindah ke footer,
+    // samping kiri tombol kirim pengajuan.
+    return Container(
+      padding: EdgeInsets.only(top: MediaQuery.of(context).padding.top + 10, left: 16, right: 16, bottom: 8),
+      decoration: const BoxDecoration(
+        color: AppColors.surface,
+        border: Border(bottom: BorderSide(color: AppColors.border, width: 0.5)),
+      ),
+      child: Row(
+        children: [
+          const Expanded(
+            child: Text(
+              'Pengajuan Titik Absen',
+              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFooter() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        border: Border(top: BorderSide(color: AppColors.border.withValues(alpha: 0.6))),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Row(
+          children: [
+            // Tombol back chevron
+            Container(
+              decoration: BoxDecoration(
+                border: Border.all(color: AppColors.border),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: IconButton(
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.chevron_left_rounded, size: 24, color: AppColors.textPrimary),
+                tooltip: 'Kembali',
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: ElevatedButton.icon(
+                onPressed: _isSubmitting ? null : _submit,
+                icon: _isSubmitting
+                    ? const SizedBox(
+                        width: 16, height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      )
+                    : const Icon(Icons.send_rounded, size: 16),
+                label: Text(
+                  _isSubmitting ? 'Mengirim...' : 'Kirim Pengajuan',
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white,
+                  disabledBackgroundColor: AppColors.primary.withValues(alpha: 0.6),
+                  padding: const EdgeInsets.symmetric(vertical: 13),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _infoSection({required String title, required IconData icon, required Widget child}) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.border.withValues(alpha: 0.6)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 13, color: AppColors.textSecondary),
+              const SizedBox(width: 6),
+              Text(title, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.textSecondary)),
+            ],
+          ),
+          const SizedBox(height: 10),
+          child,
+        ],
+      ),
+    );
+  }
+
+  Widget _infoField(String label, String value) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: const TextStyle(fontSize: 9, color: AppColors.textHint)),
+        const SizedBox(height: 2),
+        Text(value, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
+      ],
+    );
+  }
+
+  Widget _autoRow(String label, String? value) {
+    final has = value != null && value.isNotEmpty;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        children: [
+          Expanded(child: Text(label, style: const TextStyle(fontSize: 11, color: AppColors.textSecondary))),
+          Text(
+            has ? value : '—',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: has ? AppColors.textPrimary : AppColors.textHint,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _textField({
+    required TextEditingController controller,
+    required String label,
+    required String hint,
+    required IconData icon,
+    String? Function(String?)? validator,
+    TextInputType? keyboardType,
+    int maxLines = 1,
+    TextCapitalization textCapitalization = TextCapitalization.none,
+  }) {
+    return TextFormField(
+      controller: controller,
+      validator: validator,
+      keyboardType: keyboardType,
+      maxLines: maxLines,
+      textCapitalization: textCapitalization,
+      style: const TextStyle(fontSize: 13),
+      decoration: InputDecoration(
+        labelText: '$label *',
+        hintText: hint,
+        labelStyle: const TextStyle(fontSize: 12),
+        hintStyle: const TextStyle(fontSize: 12, color: AppColors.textHint),
+        prefixIcon: Icon(icon, size: 18, color: AppColors.textHint),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: AppColors.border)),
+        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: AppColors.border)),
+        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: AppColors.primary, width: 1.5)),
+        filled: true,
+        fillColor: AppColors.surface,
+      ),
+    );
+  }
+}
