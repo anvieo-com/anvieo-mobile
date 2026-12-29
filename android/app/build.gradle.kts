@@ -6,7 +6,8 @@ plugins {
 
 android {
     namespace = "com.envieo.ess"
-    compileSdk = flutter.compileSdkVersion
+    // Diminta flutter_local_notifications 23 dan androidx.core 1.19; bawaan Flutter 3.50 masih 36.
+    compileSdk = 37
     ndkVersion = "28.2.13676358"
 
     compileOptions {
