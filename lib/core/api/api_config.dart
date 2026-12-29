@@ -22,6 +22,9 @@ class AppConfig {
   static const Duration connectTimeout = Duration(seconds: 15);
   static const Duration receiveTimeout = Duration(seconds: 15);
 
+  /// Server memeriksa keaslian tiap foto wajah lewat layanan lain sebelum menjawab.
+  static const Duration faceReceiveTimeout = Duration(seconds: 40);
+
   // ──────────────────────────────────────────────
   // AUTH ENDPOINTS
   // ──────────────────────────────────────────────
@@ -43,6 +46,7 @@ class AppConfig {
   // ──────────────────────────────────────────────
   static const String faceRegister = '$apiPrefix/auth/face/register';
   static const String faceVerify = '$apiPrefix/auth/face/verify';
+  static const String faceChallenge = '$apiPrefix/auth/face/challenge';
   static const String faceTemplates = '$apiPrefix/auth/face/templates';
 
   // ──────────────────────────────────────────────
