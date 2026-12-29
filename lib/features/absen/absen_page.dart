@@ -281,6 +281,7 @@ class _AbsenPageState extends State<AbsenPage> {
       breakFinish: shift['break_end']?.toString() ?? '',
       shiftStart: shift['start_time']?.toString() ?? '',
       shiftEnd: shift['end_time']?.toString() ?? '',
+      employeeTimezone: record['employee_timezone']?.toString() ?? 'Asia/Jakarta',
       clockIn: record['clock_in']?.toString(),
       clockOut: record['clock_out']?.toString(),
       attendanceDate: record['attendance_date']?.toString(),

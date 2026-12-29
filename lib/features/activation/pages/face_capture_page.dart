@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'package:camera/camera.dart';
+import 'package:dio/dio.dart' show DioException;
 import 'package:material_ui/material_ui.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 import '../../../core/face/models/pose_type.dart';
@@ -20,13 +21,15 @@ import '../../../core/database/user_database.dart';
 
 class FaceCapturePage extends StatefulWidget {
   final String nik;
-  final String? phone;
+
+  /// Token dari /activate. Null = pendaftaran wajah absensi.
+  final String? activationToken;
   final String? password;
   final String? tenantSchema;
   const FaceCapturePage({
     super.key,
     required this.nik,
-    this.phone,
+    this.activationToken,
     this.password,
     this.tenantSchema,
   });
@@ -56,6 +59,10 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
   bool _isCapturing = false;
   bool _isPoseTransitioning = false;
   FaceVerificationResult? _result;
+
+  /// Foto wajah sudah tersimpan di server, tetapi akun login gagal dibuat.
+  bool _accountFailed = false;
+  bool _isRetryingAccount = false;
   final List<String> _capturedImages = [];
 
   Timer? _captureTimer;
@@ -408,10 +415,10 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
   }
 
   /// True saat halaman dibuka dari alur aktivasi akun baru
-  /// (butuh phone/password/tenantSchema). False = mode pendaftaran wajah
+  /// (butuh activationToken/password/tenantSchema). False = mode pendaftaran wajah
   /// absensi: karyawan sudah login, kirim ke server pakai sesi Bearer.
   bool get _isActivationFlow =>
-      widget.phone != null && widget.password != null && widget.tenantSchema != null;
+      widget.activationToken != null && widget.password != null && widget.tenantSchema != null;
 
   Future<void> _processVerification() async {
     final posesCompleted = _completedIndices.length;
@@ -438,56 +445,30 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
       // ── Alur aktivasi akun baru ──
       debugPrint('[VERIFY] STEP 2: Kirim data ke server...');
 
-      debugPrint('[VERIFY]   2a. POST /activate...');
-      final activateResp = await authService.activate(widget.phone!, widget.nik);
-      if (!mounted) return;
-
-      String? activationToken;
-      if (activateResp.success) {
-        final data = activateResp.data;
-        if (data != null && data['activation_token'] != null) {
-          activationToken = data['activation_token'] as String;
-        }
-        debugPrint('[VERIFY]   ✓ Activation token obtained');
-      } else {
-        debugPrint('[VERIFY]   ✗ Activate gagal: ${activateResp.code} - ${activateResp.message}');
-      }
+      // Token didapat dari /activate di halaman aktivasi.
+      final activationToken = widget.activationToken;
 
       if (activationToken != null && _capturedImages.isNotEmpty) {
         debugPrint('[VERIFY]   2b. POST /face/register (kirim ${_capturedImages.length} foto wajah)...');
-        faceSaved = await _sendFaceToServer(activationToken);
+        serverError = await _sendFaceToServer(activationToken);
+        faceSaved = serverError == null;
         debugPrint(faceSaved ? '[VERIFY]   ✓ Face template tersimpan di server' : '[VERIFY]   ✗ Face register gagal');
       }
 
       if (activationToken != null && faceSaved) {
-        debugPrint('[VERIFY]   2c. POST /register (buat akun login)...');
-        final regResp = await authService.register(
-          activationToken,
-          widget.nik,
-          widget.password!,
-          widget.tenantSchema!,
-        );
+        serverError = await _createAccount();
         if (!mounted) return;
-
-        if (regResp.success) {
-          debugPrint('[VERIFY]   ✓ Akun berhasil dibuat — tokens tersimpan');
-        } else {
-          serverError = regResp.message;
-          debugPrint('[VERIFY]   ✗ Register gagal: ${regResp.code} - ${regResp.message}');
-        }
-      } else if (!faceSaved && activationToken != null) {
-        serverError = 'Gagal menyimpan data wajah ke server.';
+      } else {
+        serverError ??= 'Gagal menyimpan data wajah ke server.';
       }
     } else {
       // ── Alur pendaftaran wajah absensi (karyawan sudah login) ──
       // Tidak perlu activation_token; ApiClient otomatis melampirkan
       // Authorization: Bearer <access_token> dari sesi login.
       debugPrint('[VERIFY] STEP 2: Kirim data wajah ke server (mode absensi)...');
-      faceSaved = await _sendFaceToServer(null);
+      serverError = await _sendFaceToServer(null);
+      faceSaved = serverError == null;
       debugPrint(faceSaved ? '[VERIFY]   ✓ Face template tersimpan di server' : '[VERIFY]   ✗ Face register gagal');
-      if (!faceSaved) {
-        serverError = 'Gagal menyimpan data wajah ke server.';
-      }
     }
 
     // Backup lokal untuk verifikasi offline — berlaku di kedua alur.
@@ -519,8 +500,9 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
     setState(() {
       _isProcessing = false;
       _isCompleted = true;
+      _accountFailed = _isActivationFlow && faceSaved && serverError != null;
       _result = FaceVerificationResult(
-        success: posesOk && faceSaved,
+        success: posesOk && faceSaved && serverError == null,
         livenessScore: livenessScore,
         successfulPoses: _completedIndices.length,
         totalPoses: _totalPoses,
@@ -530,7 +512,59 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
     });
   }
 
-  Future<bool> _sendFaceToServer(String? activationToken) async {
+  /// Buat akun login. Mengembalikan pesan error, atau null jika akun sudah ada.
+  Future<String?> _createAccount() async {
+    debugPrint('[VERIFY]   2c. POST /register (buat akun login)...');
+    final resp = await authService.register(
+      widget.activationToken!,
+      widget.nik,
+      widget.password!,
+      widget.tenantSchema!,
+    );
+    // Akun bisa sudah terbuat walau respons sebelumnya tidak sampai (timeout).
+    // 409 juga dipakai untuk username bentrok, jadi pesannya ikut dicek.
+    final alreadyRegistered =
+        resp.code == 409 && resp.message.contains('already registered');
+    if (resp.success || alreadyRegistered) {
+      debugPrint('[VERIFY]   ✓ Akun login siap dipakai');
+      return null;
+    }
+    debugPrint('[VERIFY]   ✗ Register gagal: ${resp.code} - ${resp.message}');
+    return resp.message;
+  }
+
+  /// Ulangi pembuatan akun saja; foto wajah sudah tersimpan di server.
+  Future<void> _retryCreateAccount() async {
+    if (_isRetryingAccount) return;
+    setState(() => _isRetryingAccount = true);
+    final error = await _createAccount();
+    if (!mounted) return;
+    final previous = _result!;
+    setState(() {
+      _isRetryingAccount = false;
+      _accountFailed = error != null;
+      _result = FaceVerificationResult(
+        success: error == null,
+        livenessScore: previous.livenessScore,
+        successfulPoses: previous.successfulPoses,
+        totalPoses: previous.totalPoses,
+        embedding: previous.embedding,
+        errorMessage: error,
+      );
+    });
+  }
+
+  /// Lewati kamera di tes: anggap semua pose selesai dengan foto [imagePaths].
+  @visibleForTesting
+  Future<void> completeCaptureForTest(List<String> imagePaths) {
+    _capturedImages.addAll(imagePaths);
+    _completedIndices.addAll(List.generate(_totalPoses, (i) => i));
+    return _processVerification();
+  }
+
+  /// Mengembalikan pesan error, atau null jika foto wajah tersimpan.
+  Future<String?> _sendFaceToServer(String? activationToken) async {
+    const genericError = 'Gagal menyimpan data wajah ke server.';
     try {
       final client = ApiClient.instance;
       final images = <Map<String, dynamic>>[];
@@ -554,7 +588,7 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
 
       if (images.isEmpty) {
         debugPrint('[FACE] No images to send');
-        return false;
+        return genericError;
       }
 
       final response = await client.dio.post(
@@ -565,10 +599,16 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
         },
       );
 
-      return response.data['success'] == true;
+      return response.data['success'] == true ? null : genericError;
+    } on DioException catch (e) {
+      // Pesan server menjelaskan langkah berikutnya, mis. foto HR tidak cocok.
+      debugPrint('[FACE] Face register API error: ${e.response?.statusCode ?? e.type}');
+      final data = e.response?.data;
+      final message = data is Map ? data['message'] : null;
+      return message is String && message.isNotEmpty ? message : genericError;
     } catch (e) {
       debugPrint('[FACE] Face register API error: $e');
-      return false;
+      return genericError;
     }
   }
 
@@ -584,7 +624,7 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
   @override
   Widget build(BuildContext context) {
     return PopScope(
-      canPop: _isCompleted,
+      canPop: _isCompleted && !_isRetryingAccount,
       onPopInvokedWithResult: (didPop, result) {
         if (!didPop && !_isCompleted) {
           _showCancelDialog();
@@ -765,17 +805,19 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
             Text(
               success
                   ? (_isActivationFlow ? 'Aktivasi Berhasil!' : 'Pendaftaran Wajah Berhasil!')
-                  : (_isActivationFlow ? 'Aktivasi Gagal' : 'Pendaftaran Wajah Gagal'),
+                  : _accountFailed
+                      ? 'Akun Belum Dibuat'
+                      : (_isActivationFlow ? 'Aktivasi Gagal' : 'Pendaftaran Wajah Gagal'),
               style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 8),
             Text(
               success
                   ? _isActivationFlow
-                      ? (hasError
-                          ? 'Data wajah tersimpan di server.\n${_result!.errorMessage}'
-                          : 'Akun Anda telah aktif.\nData wajah tersimpan di server.\nSilakan login untuk melanjutkan.')
+                      ? 'Akun Anda telah aktif.\nData wajah tersimpan di server.\nSilakan login untuk melanjutkan.'
                       : 'Data wajah tersimpan di server.\nSilakan lanjutkan proses absensi.'
+                  : _accountFailed
+                      ? 'Foto wajah sudah tersimpan, tetapi akun gagal dibuat:\n${_result!.errorMessage}\nCoba lagi tanpa mengulang foto.'
                   : hasError
                       ? 'Gagal menyimpan ke server:\n${_result!.errorMessage}'
                       : 'Verifikasi wajah gagal.\nMinimal 3 dari 4 pose harus berhasil.',
@@ -783,12 +825,35 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 16),
-            _resultRow('Verifikasi wajah', success ? 'Berhasil' : 'Gagal'),
+            _resultRow('Verifikasi wajah', success || _accountFailed ? 'Berhasil' : 'Gagal'),
             _resultRow('Pose', '${_result?.successfulPoses ?? 0}/${_result?.totalPoses ?? 0}'),
             _resultRow('Liveness', '${((_result?.livenessScore ?? 0) * 100).toStringAsFixed(0)}%'),
             if (success) _resultRow('Server', 'Tersimpan'),
             const SizedBox(height: 32),
-            SizedBox(
+            if (_accountFailed) ...[
+              SizedBox(
+                width: double.infinity, height: 48,
+                child: ElevatedButton(
+                  onPressed: _isRetryingAccount ? null : _retryCreateAccount,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF2563EB),
+                    foregroundColor: Colors.white,
+                    disabledBackgroundColor: const Color(0xFF2563EB).withValues(alpha: 0.5),
+                    disabledForegroundColor: Colors.white70,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    elevation: 0,
+                    textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                  child: Text(_isRetryingAccount ? 'Membuat akun...' : 'Coba Lagi'),
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: _isRetryingAccount ? null : () => Navigator.pop(context, false),
+                style: TextButton.styleFrom(foregroundColor: Colors.white70),
+                child: const Text('Kembali'),
+              ),
+            ] else SizedBox(
               width: double.infinity, height: 48,
               child: ElevatedButton(
                 onPressed: () {

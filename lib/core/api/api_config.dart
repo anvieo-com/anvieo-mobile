@@ -5,7 +5,7 @@ class AppConfig {
   // SERVER
   // ──────────────────────────────────────────────
   //static const String baseUrl = 'http://192.168.0.187:8000';
-  static const String baseUrl = 'https://anvieo-api-mobile-production.up.railway.app';
+  static const String baseUrl = 'https://apix.anvieo.com';
   static const String apiPrefix = '/api/v1';
 
   // ──────────────────────────────────────────────

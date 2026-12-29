@@ -183,11 +183,11 @@ class _LoginPageState extends State<LoginPage> {
                             const SizedBox(height: 28),
                             CustomTextField(
                               controller: _usernameController,
-                              hint: 'Username',
+                              hint: 'ID karyawan, No. HP, atau email',
                               prefixIcon: Icons.person_outline,
                               validator: (value) {
-                                if (value == null || value.isEmpty) {
-                                  return 'Username tidak boleh kosong';
+                                if (value == null || value.trim().isEmpty) {
+                                  return 'Isi ID karyawan, No. HP, atau email';
                                 }
                                 return null;
                               },

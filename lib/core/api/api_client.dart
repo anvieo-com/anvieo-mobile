@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'api_config.dart';
 
@@ -48,11 +49,14 @@ class ApiClient {
       onError: _onError,
     ));
 
-    _dio.interceptors.add(LogInterceptor(
-      requestBody: true,
-      responseBody: true,
-      logPrint: _logPrint,
-    ));
+    // Hanya saat debug: log ini memuat password, token, dan API key.
+    if (kDebugMode) {
+      _dio.interceptors.add(LogInterceptor(
+        requestBody: true,
+        responseBody: true,
+        logPrint: _logPrint,
+      ));
+    }
   }
 
   /// Body request/response berisi base64 foto bisa ratusan KB.

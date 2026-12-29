@@ -351,7 +351,7 @@ class _HomePageState extends State<HomePage> with RouteAware {
       breakFinish: _dbTime(shift['break_end']) ?? _dbTime(row['break_end']) ?? '',
       shiftStart: _dbTime(shift['start_time']) ?? _dbTime(row['start_time']) ?? '',
       shiftEnd: _dbTime(shift['end_time']) ?? _dbTime(row['end_time']) ?? '',
-      employeeTimezone: 'Asia/Jakarta',
+      employeeTimezone: row['employee_timezone']?.toString() ?? 'Asia/Jakarta',
       clockIn: _dbTime(row['clock_in']),
       clockOut: _dbTime(row['clock_out']),
       clockInAddress: row['clock_in_address']?.toString(),

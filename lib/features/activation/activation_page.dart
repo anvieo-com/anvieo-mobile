@@ -14,6 +14,9 @@ class ActivationPage extends StatefulWidget {
 }
 
 class _ActivationPageState extends State<ActivationPage> {
+  static const _stepFace = 1;
+  static const _stepDone = 2;
+
   int _currentStep = 0;
   final _formKey = GlobalKey<FormState>();
   final _nikController = TextEditingController();
@@ -24,6 +27,7 @@ class _ActivationPageState extends State<ActivationPage> {
   bool _obscureRetype = true;
   bool _isLoading = false;
   String? _tenantSchema;
+  String? _activationToken;
 
   @override
   void dispose() {
@@ -51,9 +55,8 @@ class _ActivationPageState extends State<ActivationPage> {
     final checkResp = await authService.checkEmployee(phone, nik);
 
     if (!mounted) return;
-    setState(() => _isLoading = false);
-
     if (!checkResp.success) {
+      setState(() => _isLoading = false);
       _showError(checkResp.code, checkResp.message);
       return;
     }
@@ -63,7 +66,24 @@ class _ActivationPageState extends State<ActivationPage> {
       _tenantSchema = checkData['tenant_schema'] as String;
     }
     debugPrint('[ACTIVATE] ✓ Employee found — tenant: $_tenantSchema');
-    setState(() => _currentStep = 1);
+
+    final activateResp = await authService.activate(phone, nik);
+    if (!mounted) return;
+    setState(() => _isLoading = false);
+
+    final data = activateResp.data;
+    final token = data is Map ? data['activation_token'] as String? : null;
+    if (!activateResp.success || token == null) {
+      _showError(
+        activateResp.code,
+        activateResp.success ? 'Respons aktivasi tidak valid. Silakan coba lagi.' : activateResp.message,
+      );
+      return;
+    }
+    setState(() {
+      _activationToken = token;
+      _currentStep = _stepFace;
+    });
   }
 
   void _showError(int code, String message) {
@@ -145,7 +165,7 @@ class _ActivationPageState extends State<ActivationPage> {
       MaterialPageRoute(
         builder: (_) => FaceCapturePage(
           nik: _nikController.text,
-          phone: _phoneController.text,
+          activationToken: _activationToken,
           password: _passwordController.text,
           tenantSchema: _tenantSchema,
         ),
@@ -153,7 +173,7 @@ class _ActivationPageState extends State<ActivationPage> {
     ).then((result) {
       if (!mounted) return;
       if (result == true) {
-        setState(() => _currentStep = 2);
+        setState(() => _currentStep = _stepDone);
       }
     });
   }
@@ -186,9 +206,9 @@ class _ActivationPageState extends State<ActivationPage> {
         children: [
           _stepItem(0, 'Data Diri'),
           _stepLine(0),
-          _stepItem(1, 'Wajah'),
-          _stepLine(1),
-          _stepItem(2, 'Selesai'),
+          _stepItem(_stepFace, 'Wajah'),
+          _stepLine(_stepFace),
+          _stepItem(_stepDone, 'Selesai'),
         ],
       ),
     );
@@ -250,9 +270,9 @@ class _ActivationPageState extends State<ActivationPage> {
     switch (_currentStep) {
       case 0:
         return _buildDataDiriStep();
-      case 1:
+      case _stepFace:
         return _buildBiometricStep();
-      case 2:
+      case _stepDone:
         return _buildSuccessStep();
       default:
         return const SizedBox.shrink();
@@ -270,12 +290,16 @@ class _ActivationPageState extends State<ActivationPage> {
             label: 'NIK Karyawan',
             hint: 'Masukkan NIK Anda',
             prefixIcon: Icons.badge_outlined,
-            keyboardType: TextInputType.number,
+            keyboardType: TextInputType.text,
             maxLength: 20,
             validator: (value) {
-              if (value == null || value.isEmpty) return 'NIK tidak boleh kosong';
-              if (value.length < 4) return 'NIK minimal 4 digit';
-              if (!RegExp(r'^\d+$').hasMatch(value)) return 'NIK harus berupa angka';
+              final nik = value?.trim() ?? '';
+              if (nik.isEmpty) return 'NIK tidak boleh kosong';
+              if (nik.length < 4) return 'NIK minimal 4 karakter';
+              // NIK hotel memuat huruf dan tanda hubung, mis. HTL-001.
+              if (!RegExp(r'^[A-Za-z0-9_./-]+$').hasMatch(nik)) {
+                return 'NIK hanya boleh huruf, angka, dan tanda - . / _';
+              }
               return null;
             },
           ),
