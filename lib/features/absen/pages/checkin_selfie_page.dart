@@ -8,16 +8,18 @@ import 'package:material_ui/material_ui.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/api/api_config.dart';
+import '../../../core/face/models/pose_type.dart';
 import '../../../core/face/services/face_detector_service.dart';
 import '../../activation/widgets/circular_face_frame.dart';
+import '../utils/face_challenge.dart';
 
 /// Halaman verifikasi wajah check-in:
-/// 1. Kamera depan + deteksi wajah (ML Kit) di dalam lingkaran.
-/// 2. Wajah stabil 1.2 detik → foto diambil.
-/// 3. Foto dikirim ke /auth/face/verify untuk dicocokkan dengan FACE
-///    TEMPLATE terdaftar (server; marker template tersimpan di SQLite).
+/// 1. Server memilih gerakan acak (menoleh/senyum); ML Kit memandunya di sini.
+/// 2. Tiap menoleh difoto, lalu wajah lurus 1.2 detik → selfie diambil.
+/// 3. Semua foto dikirim ke /auth/face/verify: server memeriksa gerakan dan
+///    keasliannya (Garda), lalu mencocokkannya dengan wajah terdaftar.
 /// 4. Sesuai → ceklis hijau "Sesuai" → otomatis kirim absen (pop → clock-in).
-/// 5. Tidak sesuai → merah + tombol Coba Lagi.
+/// 5. Tidak sesuai → merah + tombol Coba Lagi (dengan gerakan baru).
 class CheckinSelfiePage extends StatefulWidget {
   final String shiftName;
   final String locationName;
@@ -46,11 +48,19 @@ class _CheckinSelfiePageState extends State<CheckinSelfiePage> {
   bool _isStreaming = false;
   bool _frameProcessing = false;
 
+  FaceChallenge? _challenge;
+  int _stepIndex = 0;
+  bool _isCapturing = false;
+  final Map<PoseType, String> _turnImages = {};
+
+  PoseType get _pose => _challenge!.steps[_stepIndex];
+
   // Hold-to-verify: wajah harus stabil beberapa frame + 1.2 detik.
   int _goodFrameCount = 0;
   static const int _requiredGoodFrames = 6;
   double _holdProgress = 0;
-  static const Duration _holdDuration = Duration(milliseconds: 1200);
+  static const Duration _selfieHold = Duration(milliseconds: 1200);
+  static const Duration _gestureHold = Duration(milliseconds: 500);
 
   String? _hint;
   String? _errorMessage;
@@ -88,12 +98,40 @@ class _CheckinSelfiePageState extends State<CheckinSelfiePage> {
       await _cameraController!.initialize();
       if (!mounted) return;
       setState(() => _isCameraReady = true);
-      _startImageStream();
+      await _startChallenge();
     } on CameraException catch (e) {
       if (mounted) setState(() => _cameraError = 'Gagal mengakses kamera: ${e.description}');
     } catch (e) {
       if (mounted) setState(() => _cameraError = 'Error: $e');
     }
+  }
+
+  /// Minta gerakan baru, lalu mulai memindai dari langkah pertama.
+  Future<void> _startChallenge() async {
+    setState(() {
+      _challenge = null;
+      _stepIndex = 0;
+      _turnImages.clear();
+    });
+    FaceChallenge challenge;
+    try {
+      final response = await ApiClient.instance.dio.post(AppConfig.faceChallenge);
+      challenge = FaceChallenge.fromJson(response.data['data'] as Map);
+    } on DioException catch (e) {
+      if (e.response?.statusCode != 404) {
+        final data = e.response?.data;
+        final message = data is Map ? data['message'] : null;
+        _showError(message is String ? message : 'Gagal menghubungi server. Periksa koneksi internet Anda.');
+        return;
+      }
+      challenge = FaceChallenge.selfieOnly;
+    } catch (_) {
+      _showError('Aplikasi tidak mengenali gerakan dari server. Perbarui aplikasi Anda.');
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _challenge = challenge);
+    _startImageStream();
   }
 
   void _setHint(String? value) {
@@ -112,7 +150,7 @@ class _CheckinSelfiePageState extends State<CheckinSelfiePage> {
     _isStreaming = true;
 
     _cameraController!.startImageStream((CameraImage image) async {
-      if (_frameProcessing || _state != _SelfieState.detecting) return;
+      if (_frameProcessing || _isCapturing || _state != _SelfieState.detecting) return;
       _frameProcessing = true;
 
       try {
@@ -120,7 +158,7 @@ class _CheckinSelfiePageState extends State<CheckinSelfiePage> {
           image,
           _cameraController!.description,
         );
-        if (!mounted || result == null) return;
+        if (!mounted || result == null || _isCapturing || _state != _SelfieState.detecting) return;
 
         switch (result.status) {
           case FaceDetectionStatus.noFace:
@@ -140,6 +178,12 @@ class _CheckinSelfiePageState extends State<CheckinSelfiePage> {
               _setHint('Wajah harus berada di dalam lingkaran');
               break;
             }
+            final hint = FaceChallenge.hintFor(_pose, face);
+            if (hint != null) {
+              _resetHold();
+              _setHint(hint);
+              break;
+            }
             _goodFrameCount++;
             _setHint(null);
 
@@ -157,14 +201,19 @@ class _CheckinSelfiePageState extends State<CheckinSelfiePage> {
   void _startHold() {
     if (_holdTimer != null) return;
     int elapsed = 0;
+    final duration = _pose == PoseType.center ? _selfieHold : _gestureHold;
     _holdTimer = Timer.periodic(const Duration(milliseconds: 50), (t) {
       if (!mounted) return;
       elapsed += 50;
-      setState(() => _holdProgress = (elapsed / _holdDuration.inMilliseconds).clamp(0.0, 1.0));
-      if (elapsed >= _holdDuration.inMilliseconds) {
+      setState(() => _holdProgress = (elapsed / duration.inMilliseconds).clamp(0.0, 1.0));
+      if (elapsed >= duration.inMilliseconds) {
         _holdTimer?.cancel();
         _holdTimer = null;
-        _captureAndVerify();
+        if (_pose == PoseType.center) {
+          _captureAndVerify();
+        } else {
+          _completeGesture();
+        }
       }
     });
   }
@@ -174,6 +223,45 @@ class _CheckinSelfiePageState extends State<CheckinSelfiePage> {
     _holdTimer = null;
     _goodFrameCount = 0;
     if (mounted && _holdProgress != 0) setState(() => _holdProgress = 0);
+  }
+
+  Future<void> _completeGesture() async {
+    if (_isCapturing || _state != _SelfieState.detecting) return;
+    final pose = _pose;
+    if (FaceChallenge.isTurn(pose)) {
+      _isCapturing = true;
+      try {
+        _turnImages[pose] = await _takePhoto();
+      } catch (_) {
+        _showError('Gagal mengambil foto, coba lagi.');
+        return;
+      } finally {
+        _isCapturing = false;
+      }
+    }
+    if (!mounted) return;
+    _resetHold();
+    setState(() {
+      _stepIndex++;
+      _hint = null;
+    });
+    _startImageStream();
+  }
+
+  /// Foto sebagai base64. Image stream dihentikan dulu: takePicture tidak boleh saat streaming.
+  Future<String> _takePhoto() async {
+    if (_isStreaming) {
+      try {
+        await _cameraController!.stopImageStream();
+      } catch (_) {}
+      _isStreaming = false;
+      _frameProcessing = false;
+    }
+    await Future.delayed(const Duration(milliseconds: 300));
+    final file = File((await _cameraController!.takePicture()).path);
+    final image = base64Encode(await file.readAsBytes());
+    await file.delete().catchError((_) => file);
+    return image;
   }
 
   Future<void> _captureAndVerify() async {
@@ -192,31 +280,22 @@ class _CheckinSelfiePageState extends State<CheckinSelfiePage> {
       });
     }
 
-    // Hentikan image stream — takePicture tidak boleh saat streaming.
-    if (_cameraController != null && _isStreaming) {
-      try {
-        await _cameraController!.stopImageStream();
-      } catch (_) {}
-      _isStreaming = false;
-      _frameProcessing = false;
-    }
-
-    if (!mounted) return;
-
-    await Future.delayed(const Duration(milliseconds: 300));
     try {
-      if (_cameraController == null || !_cameraController!.value.isInitialized) {
-        _showNotVerified('Gagal mengambil foto, coba lagi.');
-        return;
-      }
-      final xFile = await _cameraController!.takePicture();
-      final bytes = await File(xFile.path).readAsBytes();
-      final imageBase64 = base64Encode(bytes);
+      final imageBase64 = await _takePhoto();
 
       // Verifikasi wajah terhadap FACE TEMPLATE terdaftar.
       final response = await ApiClient.instance.dio.post(
         AppConfig.faceVerify,
-        data: {'image_base64': imageBase64},
+        data: {
+          'image_base64': imageBase64,
+          if (_challenge!.id != null) ...{
+            'challenge_id': _challenge!.id,
+            'challenge_images': [
+              for (final MapEntry(:key, :value) in _turnImages.entries) {'angle': key.name, 'image_base64': value},
+            ],
+          },
+        },
+        options: Options(receiveTimeout: AppConfig.faceReceiveTimeout),
       );
       final body = response.data;
       final data = body is Map ? body['data'] : null;
@@ -279,7 +358,7 @@ class _CheckinSelfiePageState extends State<CheckinSelfiePage> {
       _errorMessage = null;
       _hint = null;
     });
-    _startImageStream();
+    await _startChallenge();
   }
 
   FrameState _frameState() {
@@ -393,16 +472,22 @@ class _CheckinSelfiePageState extends State<CheckinSelfiePage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (_challenge != null) ...[
+                Icon(_pose.iconData, color: const Color(0xFF60A5FA), size: 30),
+                const SizedBox(height: 6),
+              ],
               Text(
-                _hint ?? 'Jaga wajah Anda tetap di dalam lingkaran',
+                _challenge == null ? 'Menyiapkan verifikasi...' : _hint ?? _pose.displayName,
                 textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w700),
+                style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 6),
-              const Text(
-                'Verifikasi wajah berjalan otomatis — wajah dicocokkan dengan template yang terdaftar',
+              Text(
+                _challenge == null
+                    ? 'Mohon tunggu sebentar'
+                    : 'Langkah ${_stepIndex + 1} dari ${_challenge!.steps.length}. Ikuti gerakan dengan wajah langsung di depan kamera.',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.white54, fontSize: 10.5, height: 1.4),
+                style: const TextStyle(color: Colors.white70, fontSize: 12, height: 1.4),
               ),
             ],
           ),

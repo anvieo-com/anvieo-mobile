@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'package:camera/camera.dart';
-import 'package:dio/dio.dart' show DioException;
+import 'package:dio/dio.dart' show DioException, Options;
 import 'package:material_ui/material_ui.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 import '../../../core/face/models/pose_type.dart';
@@ -597,6 +597,7 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
           'activation_token': ?activationToken,
           'images': images,
         },
+        options: Options(receiveTimeout: AppConfig.faceReceiveTimeout),
       );
 
       return response.data['success'] == true ? null : genericError;
