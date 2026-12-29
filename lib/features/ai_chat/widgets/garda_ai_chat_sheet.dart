@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../home/widgets/garda_ai_sphere.dart';
 import '../controllers/garda_ai_controller.dart';
 import '../models/garda_chat_model.dart';

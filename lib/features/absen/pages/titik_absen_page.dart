@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:geolocator/geolocator.dart';
@@ -190,8 +190,12 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
                     ),
                   ],
                 ),
-              const RichAttributionWidget(
-                attributions: [TextSourceAttribution('© OpenStreetMap contributors')],
+              SafeArea(
+                child: ExpandableAttributionLayer(
+                  customButtonTooltipTextBuilder: (isExpanded) =>
+                      isExpanded ? 'Sembunyikan atribusi' : 'Tampilkan atribusi',
+                  expandedBuilder: (_) => const Text('© OpenStreetMap contributors'),
+                ),
               ),
             ],
           ),

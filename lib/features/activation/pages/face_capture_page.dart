@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'package:camera/camera.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 import '../../../core/face/models/pose_type.dart';
 import '../../../core/face/models/face_data.dart';
@@ -266,7 +266,7 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
           children: [
             Container(
               width: 56, height: 56,
-              decoration: BoxDecoration(color: const Color(0xFFF59E0B).withOpacity(0.1), shape: BoxShape.circle),
+              decoration: BoxDecoration(color: const Color(0xFFF59E0B).withValues(alpha: 0.1), shape: BoxShape.circle),
               child: const Icon(Icons.warning_amber_rounded, size: 28, color: Color(0xFFF59E0B)),
             ),
             const SizedBox(height: 16),
@@ -323,7 +323,7 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
       final xFile = await _cameraController!.takePicture();
       return xFile.path;
     } catch (e) {
-      print('[FACE] Take picture error: $e');
+      debugPrint('[FACE] Take picture error: $e');
       return null;
     }
   }
@@ -344,9 +344,9 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
     final imagePath = await _takePicture();
     if (imagePath != null) {
       _capturedImages.add(imagePath);
-      print('[FACE] Captured image: $imagePath');
+      debugPrint('[FACE] Captured image: $imagePath');
     } else {
-      print('[FACE] WARNING: Failed to capture image for pose $_currentPoseIndex');
+      debugPrint('[FACE] WARNING: Failed to capture image for pose $_currentPoseIndex');
     }
 
     setState(() {
@@ -422,12 +422,12 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
     final embedding = <double>[];
     final posesOk = posesCompleted >= 3;
 
-    print('[VERIFY] ==========================================');
-    print('[VERIFY] STEP 1: Verifikasi wajah selesai');
-    print('[VERIFY]   Poses: ${_completedIndices.length}/$_totalPoses');
-    print('[VERIFY]   Images: ${_capturedImages.length}');
-    print('[VERIFY]   Liveness: ${(livenessScore * 100).toStringAsFixed(0)}%');
-    print('[VERIFY]   Mode: ${_isActivationFlow ? "aktivasi akun" : "pendaftaran wajah absensi"}');
+    debugPrint('[VERIFY] ==========================================');
+    debugPrint('[VERIFY] STEP 1: Verifikasi wajah selesai');
+    debugPrint('[VERIFY]   Poses: ${_completedIndices.length}/$_totalPoses');
+    debugPrint('[VERIFY]   Images: ${_capturedImages.length}');
+    debugPrint('[VERIFY]   Liveness: ${(livenessScore * 100).toStringAsFixed(0)}%');
+    debugPrint('[VERIFY]   Mode: ${_isActivationFlow ? "aktivasi akun" : "pendaftaran wajah absensi"}');
 
     String? serverError;
     bool faceSaved = false;
@@ -436,9 +436,9 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
       serverError = 'Minimal 3 dari 4 pose harus berhasil.';
     } else if (_isActivationFlow) {
       // ── Alur aktivasi akun baru ──
-      print('[VERIFY] STEP 2: Kirim data ke server...');
+      debugPrint('[VERIFY] STEP 2: Kirim data ke server...');
 
-      print('[VERIFY]   2a. POST /activate...');
+      debugPrint('[VERIFY]   2a. POST /activate...');
       final activateResp = await authService.activate(widget.phone!, widget.nik);
       if (!mounted) return;
 
@@ -448,19 +448,19 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
         if (data != null && data['activation_token'] != null) {
           activationToken = data['activation_token'] as String;
         }
-        print('[VERIFY]   ✓ Activation token obtained');
+        debugPrint('[VERIFY]   ✓ Activation token obtained');
       } else {
-        print('[VERIFY]   ✗ Activate gagal: ${activateResp.code} - ${activateResp.message}');
+        debugPrint('[VERIFY]   ✗ Activate gagal: ${activateResp.code} - ${activateResp.message}');
       }
 
       if (activationToken != null && _capturedImages.isNotEmpty) {
-        print('[VERIFY]   2b. POST /face/register (kirim ${_capturedImages.length} foto wajah)...');
+        debugPrint('[VERIFY]   2b. POST /face/register (kirim ${_capturedImages.length} foto wajah)...');
         faceSaved = await _sendFaceToServer(activationToken);
-        print(faceSaved ? '[VERIFY]   ✓ Face template tersimpan di server' : '[VERIFY]   ✗ Face register gagal');
+        debugPrint(faceSaved ? '[VERIFY]   ✓ Face template tersimpan di server' : '[VERIFY]   ✗ Face register gagal');
       }
 
       if (activationToken != null && faceSaved) {
-        print('[VERIFY]   2c. POST /register (buat akun login)...');
+        debugPrint('[VERIFY]   2c. POST /register (buat akun login)...');
         final regResp = await authService.register(
           activationToken,
           widget.nik,
@@ -470,10 +470,10 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
         if (!mounted) return;
 
         if (regResp.success) {
-          print('[VERIFY]   ✓ Akun berhasil dibuat — tokens tersimpan');
+          debugPrint('[VERIFY]   ✓ Akun berhasil dibuat — tokens tersimpan');
         } else {
           serverError = regResp.message;
-          print('[VERIFY]   ✗ Register gagal: ${regResp.code} - ${regResp.message}');
+          debugPrint('[VERIFY]   ✗ Register gagal: ${regResp.code} - ${regResp.message}');
         }
       } else if (!faceSaved && activationToken != null) {
         serverError = 'Gagal menyimpan data wajah ke server.';
@@ -482,9 +482,9 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
       // ── Alur pendaftaran wajah absensi (karyawan sudah login) ──
       // Tidak perlu activation_token; ApiClient otomatis melampirkan
       // Authorization: Bearer <access_token> dari sesi login.
-      print('[VERIFY] STEP 2: Kirim data wajah ke server (mode absensi)...');
+      debugPrint('[VERIFY] STEP 2: Kirim data wajah ke server (mode absensi)...');
       faceSaved = await _sendFaceToServer(null);
-      print(faceSaved ? '[VERIFY]   ✓ Face template tersimpan di server' : '[VERIFY]   ✗ Face register gagal');
+      debugPrint(faceSaved ? '[VERIFY]   ✓ Face template tersimpan di server' : '[VERIFY]   ✗ Face register gagal');
       if (!faceSaved) {
         serverError = 'Gagal menyimpan data wajah ke server.';
       }
@@ -500,9 +500,9 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
         posesCaptured: _completedIndices.length,
         captureQuality: quality,
       );
-      print('[VERIFY]   ✓ Face template tersimpan di SQLite (backup)');
+      debugPrint('[VERIFY]   ✓ Face template tersimpan di SQLite (backup)');
     } catch (e) {
-      print('[VERIFY]   ✗ SQLite error: $e');
+      debugPrint('[VERIFY]   ✗ SQLite error: $e');
     }
 
     // Update flag face_registered di profil user (mst_user) agar validasi
@@ -513,7 +513,7 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
       } catch (_) {}
     }
 
-    print('[VERIFY] ==========================================');
+    debugPrint('[VERIFY] ==========================================');
 
     if (!mounted) return;
     setState(() {
@@ -548,26 +548,26 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
             });
           }
         } catch (e) {
-          print('[FACE] Read image error: $e');
+          debugPrint('[FACE] Read image error: $e');
         }
       }
 
       if (images.isEmpty) {
-        print('[FACE] No images to send');
+        debugPrint('[FACE] No images to send');
         return false;
       }
 
       final response = await client.dio.post(
         AppConfig.faceRegister,
         data: {
-          if (activationToken != null) 'activation_token': activationToken,
+          'activation_token': ?activationToken,
           'images': images,
         },
       );
 
       return response.data['success'] == true;
     } catch (e) {
-      print('[FACE] Face register API error: $e');
+      debugPrint('[FACE] Face register API error: $e');
       return false;
     }
   }
@@ -723,7 +723,7 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
   Widget _buildProcessing() {
     return Container(
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(color: Colors.black.withOpacity(0.5), borderRadius: BorderRadius.circular(12)),
+      decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.5), borderRadius: BorderRadius.circular(12)),
       child: Column(
         children: [
           const CircularProgressIndicator(color: Color(0xFF2563EB), strokeWidth: 2),
@@ -752,7 +752,7 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
             Container(
               width: 100, height: 100,
               decoration: BoxDecoration(
-                color: (success ? const Color(0xFF22C55E) : const Color(0xFFEF4444)).withOpacity(0.15),
+                color: (success ? const Color(0xFF22C55E) : const Color(0xFFEF4444)).withValues(alpha: 0.15),
                 shape: BoxShape.circle,
               ),
               child: Icon(

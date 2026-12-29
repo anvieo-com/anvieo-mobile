@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/custom_text_field.dart';
 import '../../core/widgets/custom_button.dart';
@@ -47,7 +47,7 @@ class _ActivationPageState extends State<ActivationPage> {
     final phone = _phoneController.text.trim();
     final nik = _nikController.text.trim();
 
-    print('[ACTIVATE] Calling check-employee...');
+    debugPrint('[ACTIVATE] Calling check-employee...');
     final checkResp = await authService.checkEmployee(phone, nik);
 
     if (!mounted) return;
@@ -62,7 +62,7 @@ class _ActivationPageState extends State<ActivationPage> {
     if (checkData != null && checkData['tenant_schema'] != null) {
       _tenantSchema = checkData['tenant_schema'] as String;
     }
-    print('[ACTIVATE] ✓ Employee found — tenant: $_tenantSchema');
+    debugPrint('[ACTIVATE] ✓ Employee found — tenant: $_tenantSchema');
     setState(() => _currentStep = 1);
   }
 

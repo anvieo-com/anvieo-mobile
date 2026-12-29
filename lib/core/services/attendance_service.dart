@@ -184,12 +184,12 @@ class AttendanceService {
         'address': address,
         'gps_accuracy': gpsAccuracy,
         ...device,
-        if (shiftId != null) 'shift_id': shiftId,
-        if (isFakeGps != null) 'is_fake_gps': isFakeGps,
-        if (realLat != null) 'real_lat': realLat,
-        if (realLng != null) 'real_lng': realLng,
-        if (fakeAppPackage != null) 'fake_app_package': fakeAppPackage,
-        if (fakeAppName != null) 'fake_app_name': fakeAppName,
+        'shift_id': ?shiftId,
+        'is_fake_gps': ?isFakeGps,
+        'real_lat': ?realLat,
+        'real_lng': ?realLng,
+        'fake_app_package': ?fakeAppPackage,
+        'fake_app_name': ?fakeAppName,
         if (clockInImageId != null && clockInImageId.isNotEmpty) 'clock_in_image_id': clockInImageId,
       };
       final response = await _client.dio.post(AppConfig.attendanceClockIn, data: data);
@@ -223,12 +223,12 @@ class AttendanceService {
         'address': address,
         'gps_accuracy': gpsAccuracy,
         ...device,
-        if (shiftId != null) 'shift_id': shiftId,
-        if (isFakeGps != null) 'is_fake_gps': isFakeGps,
-        if (realLat != null) 'real_lat': realLat,
-        if (realLng != null) 'real_lng': realLng,
-        if (fakeAppPackage != null) 'fake_app_package': fakeAppPackage,
-        if (fakeAppName != null) 'fake_app_name': fakeAppName,
+        'shift_id': ?shiftId,
+        'is_fake_gps': ?isFakeGps,
+        'real_lat': ?realLat,
+        'real_lng': ?realLng,
+        'fake_app_package': ?fakeAppPackage,
+        'fake_app_name': ?fakeAppName,
         if (clockOutImageId != null && clockOutImageId.isNotEmpty) 'clock_out_image_id': clockOutImageId,
       };
       final response = await _client.dio.post(AppConfig.attendanceClockOut, data: data);
@@ -251,7 +251,7 @@ class AttendanceService {
         'shift_id': shiftId,
         'lat': lat,
         'lng': lng,
-        if (gpsAccuracy != null) 'gps_accuracy': gpsAccuracy,
+        'gps_accuracy': ?gpsAccuracy,
       };
       final response = await _client.dio.post(AppConfig.attendanceBreakStart, data: data);
       return ApiResponse.fromJson(response.data, null);
@@ -273,7 +273,7 @@ class AttendanceService {
         'shift_id': shiftId,
         'lat': lat,
         'lng': lng,
-        if (gpsAccuracy != null) 'gps_accuracy': gpsAccuracy,
+        'gps_accuracy': ?gpsAccuracy,
       };
       final response = await _client.dio.post(AppConfig.attendanceBreakEnd, data: data);
       return ApiResponse.fromJson(response.data, null);
@@ -320,10 +320,10 @@ class AttendanceService {
         'pic': pic,
         'phone': phone,
         if (keterangan != null && keterangan.isNotEmpty) 'keterangan': keterangan,
-        if (gpsAccuracy != null) 'gps_accuracy': gpsAccuracy,
-        if (idOrganisasi != null) 'id_organisasi': idOrganisasi,
-        if (idWilayah != null) 'id_wilayah': idWilayah,
-        if (idCabang != null) 'id_cabang': idCabang,
+        'gps_accuracy': ?gpsAccuracy,
+        'id_organisasi': ?idOrganisasi,
+        'id_wilayah': ?idWilayah,
+        'id_cabang': ?idCabang,
       };
       final response = await _client.dio.post(AppConfig.attendanceRequestLocation, data: data);
       return ApiResponse.fromJson(response.data, null);

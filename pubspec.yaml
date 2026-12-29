@@ -10,8 +10,8 @@ dependencies:
   flutter:
     sdk: flutter
   cupertino_icons: ^2.0.0
-  # Tahan di 8.x: 9.x memakai material_ui, tidak cocok dengan ThemeData lama.
-  google_fonts: ^8.2.1
+  material_ui: ^1.14.0
+  google_fonts: ^9.0.0
   local_auth: ^3.0.4
   flutter_svg: ^2.0.16
   camera: ^0.12.2

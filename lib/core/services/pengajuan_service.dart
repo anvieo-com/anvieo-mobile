@@ -81,8 +81,8 @@ class PengajuanService {
         'reason': reason,
         if (notes != null && notes.isNotEmpty) 'notes': notes,
         if (attachmentPhoto != null && attachmentPhoto.isNotEmpty) 'attachment_photo': attachmentPhoto,
-        if (latitude != null) 'latitude': latitude,
-        if (longitude != null) 'longitude': longitude,
+        'latitude': ?latitude,
+        'longitude': ?longitude,
         if (startTime != null && startTime.isNotEmpty) 'start_time': startTime,
         if (endTime != null && endTime.isNotEmpty) 'end_time': endTime,
       };
@@ -112,8 +112,8 @@ class PengajuanService {
         'date': date,
         'reason': reason,
         if (attachmentPhoto != null && attachmentPhoto.isNotEmpty) 'attachment_photo': attachmentPhoto,
-        if (latitude != null) 'latitude': latitude,
-        if (longitude != null) 'longitude': longitude,
+        'latitude': ?latitude,
+        'longitude': ?longitude,
         if (startTime != null && startTime.isNotEmpty) 'start_time': startTime,
         if (endTime != null && endTime.isNotEmpty) 'end_time': endTime,
       };

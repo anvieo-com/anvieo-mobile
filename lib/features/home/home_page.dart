@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:geolocator/geolocator.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/database/user_database.dart';
@@ -40,7 +40,7 @@ class _HomePageState extends State<HomePage> with RouteAware {
   bool _isShiftReady = false;
   bool _isDayOff = false;
   bool _noAttendanceToday = false;
-  int _unreadNotificationCount = 2;
+  final int _unreadNotificationCount = 2;
   List<Map<String, dynamic>> _permitsList = [];
   List<Map<String, dynamic>> _announcementsApiList = [];
   bool _isLoadingAnnouncements = false;

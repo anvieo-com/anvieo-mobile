@@ -1,5 +1,5 @@
 import 'dart:math';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 enum FrameState {
   scanning,
@@ -116,7 +116,7 @@ class _CircularFaceFrameState extends State<CircularFaceFrame>
           size: Size(constraints.maxWidth, constraints.maxHeight),
           painter: _VignettePainter(
             holeRadius: frameSize / 2,
-            overlayColor: Colors.black.withOpacity(0.7),
+            overlayColor: Colors.black.withValues(alpha: 0.7),
           ),
         );
       },
@@ -196,7 +196,7 @@ class _CircleBorderPainter extends CustomPainter {
         center,
         radius,
         Paint()
-          ..color = borderColor.withOpacity(0.3)
+          ..color = borderColor.withValues(alpha: 0.3)
           ..style = PaintingStyle.stroke
           ..strokeWidth = glowRadius * 2
           ..maskFilter = MaskFilter.blur(BlurStyle.normal, glowRadius),
@@ -207,7 +207,7 @@ class _CircleBorderPainter extends CustomPainter {
       center,
       radius,
       Paint()
-        ..color = Colors.white.withOpacity(0.15)
+        ..color = Colors.white.withValues(alpha: 0.15)
         ..style = PaintingStyle.stroke
         ..strokeWidth = borderWidth,
     );
