@@ -1,7 +1,7 @@
 import 'dart:convert';
-import 'dart:developer' as developer;
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import '../api/api_client.dart';
 import '../api/api_config.dart';
 import '../api/api_models.dart';
@@ -35,7 +35,9 @@ class AttendanceService {
             data['is_day_off'] == true,
             message: apiResponse.message,
           );
-        } catch (_) {}
+        } catch (e) {
+          _logCacheError('hari ini', e);
+        }
       }
       return apiResponse;
     } on DioException catch (e) {
@@ -56,23 +58,24 @@ class AttendanceService {
       );
       final apiResponse = ApiResponse.fromJson(response.data, null);
       if (apiResponse.success && apiResponse.data != null) {
-        List<dynamic> rawList = [];
+        List<dynamic>? rawList;
         if (apiResponse.data is List) {
           rawList = apiResponse.data as List;
         } else if (apiResponse.data is Map<String, dynamic>) {
           final map = apiResponse.data as Map<String, dynamic>;
-          rawList = (map['items'] ?? map['records'] ?? map['data'] ?? map['attendance'] ?? []) as List;
+          rawList = (map['items'] ?? map['records'] ?? map['data'] ?? map['attendance']) as List?;
         }
 
-        if (rawList.isNotEmpty) {
+        // Daftar kosong tetap disimpan: bulan itu memang tidak punya absensi.
+        if (rawList != null) {
           try {
             final records = rawList
                 .whereType<Map>()
                 .map((item) => _historyItemToDbRow(Map<String, dynamic>.from(item)))
                 .toList();
-            await AttendanceDatabase.saveHistoryAttendance(records);
+            await AttendanceDatabase.saveHistoryAttendance(records, startDate: startDate, endDate: endDate);
           } catch (e) {
-            developer.log('saveHistoryAttendance error: $e', name: 'AttendanceService');
+            _logCacheError('riwayat', e);
           }
         }
       }
@@ -82,6 +85,12 @@ class AttendanceService {
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }
+  }
+
+  /// Gagal menyimpan cache tidak menggagalkan respons API, tetapi harus terlihat
+  /// di log. Rinciannya hanya saat debug: pesan SQLite memuat alamat absensi.
+  static void _logCacheError(String what, Object error) {
+    debugPrint('[ABSENSI] Gagal menyimpan absensi $what ke SQLite: ${kDebugMode ? error : error.runtimeType}');
   }
 
   /// Konversi item `shifts_today` dari API menjadi baris SQLite.

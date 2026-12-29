@@ -46,7 +46,7 @@ class _AbsenPageState extends State<AbsenPage> {
   }
 
   Future<void> _loadData() async {
-    setState(() => _loading = true);
+    setState(() => _loading = _loading || (_todayShifts.isEmpty && _monthData.isEmpty));
 
     try {
       final apiRes = await attendanceService.getTodayAttendance();
@@ -127,6 +127,18 @@ class _AbsenPageState extends State<AbsenPage> {
       if (mounted) _showSnackBar('Gagal memuat riwayat: $e', false);
     }
     if (mounted) setState(() {});
+  }
+
+  bool _wasVisible = true;
+
+  /// Tab ini tetap hidup di IndexedStack. Muat ulang saat dibuka lagi supaya
+  /// absen dari Beranda tidak tampil "Pending" dengan tombol Check-In di sini.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = Visibility.of(context);
+    if (visible && !_wasVisible) _loadData();
+    _wasVisible = visible;
   }
 
   List<Map<String, dynamic>> _getPermitsForDate(String dateStr) {
@@ -680,8 +692,13 @@ class _AbsenPageState extends State<AbsenPage> {
                 children: [
                   const Icon(Icons.schedule_rounded, size: 14, color: AppColors.textSecondary),
                   const SizedBox(width: 6),
-                  Text(dateDisplay, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.textSecondary)),
-                  const Spacer(),
+                  Expanded(
+                    child: Text(
+                      dateDisplay,
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.textSecondary),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
                   if (summaryStr.isNotEmpty)
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -1513,7 +1530,7 @@ class _AbsenPageState extends State<AbsenPage> {
                   ),
                 // Istirahat jadwal
                 if (hasBreak)
-                  _infoChip(Icons.coffee_rounded, 'Istirahat: $breakStart – $breakEnd', _cGray),
+                  _infoChip(Icons.coffee_rounded, 'Istirahat: ${_formatClockTime(breakStart)} – ${_formatClockTime(breakEnd)}', _cGray),
               ],
             ),
           ),
