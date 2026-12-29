@@ -5,6 +5,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
+import '../../../core/api/api_models.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/database/user_database.dart';
 import '../../../core/services/attendance_service.dart';
@@ -29,6 +30,7 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
   LatLng _center = _defaultCenter;
   Position? _userPosition;
   bool _isLocating = true;
+  bool _isChecking = false;
   String? _locationError;
 
   @override
@@ -125,7 +127,8 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
     setState(() {
       _userPosition = pos;
       _locationError = null;
-      _center = LatLng(pos.latitude, pos.longitude);
+      // Pembaruan GPS tidak boleh menggeser titik yang sudah dipilih lewat pin.
+      if (moveMap) _center = LatLng(pos.latitude, pos.longitude);
     });
     try {
       if (moveMap) {
@@ -136,19 +139,29 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
 
   void _recenterToUser() {
     if (_userPosition == null) return;
-    _mapController.move(
-      LatLng(_userPosition!.latitude, _userPosition!.longitude),
-      _initialZoom,
-    );
+    final position = LatLng(_userPosition!.latitude, _userPosition!.longitude);
+    setState(() => _center = position);
+    _mapController.move(position, _initialZoom);
   }
 
-  void _openRequestForm() {
+  Future<void> _openRequestForm() async {
+    final point = _center;
+    setState(() => _isChecking = true);
+    final check = await attendanceService.checkLocation(lat: point.latitude, lng: point.longitude);
+    if (!mounted) return;
+    setState(() => _isChecking = false);
+    // Kegagalan lain (mis. server belum punya pengecekan ini) tidak menahan formulir;
+    // server tetap memeriksa lagi saat pengajuan dikirim.
+    if (isPointTaken(check)) {
+      await showPointTakenWarning(context, check.message);
+      return;
+    }
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => _TitikAbsenRequestFormPage(
-          lat: _center.latitude,
-          lng: _center.longitude,
+          lat: point.latitude,
+          lng: point.longitude,
           gpsAccuracy: _userPosition?.accuracy,
         ),
       ),
@@ -253,11 +266,11 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
                         const SizedBox(width: 10),
                         Expanded(
                           child: ElevatedButton.icon(
-                            onPressed: _openRequestForm,
+                            onPressed: _isChecking ? null : _openRequestForm,
                             icon: const Icon(Icons.add_location_alt_rounded, size: 18),
-                            label: const Text(
-                              'Pengajuan Titik Absen',
-                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                            label: Text(
+                              _isChecking ? 'Memeriksa titik...' : 'Pengajuan Titik Absen',
+                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
                             ),
                             style: ElevatedButton.styleFrom(
                               backgroundColor: AppColors.primary,
@@ -430,6 +443,34 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
         return const Color(0xFFDC2626);
     }
   }
+}
+
+/// Server menolak karena sudah ada titik absensi dalam radius 20 meter.
+bool isPointTaken(ApiResponse response) => !response.success && response.code == 409;
+
+Future<void> showPointTakenWarning(BuildContext context, String message) {
+  return showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: const Row(
+        children: [
+          Icon(Icons.warning_amber_rounded, color: Color(0xFFF59E0B), size: 22),
+          SizedBox(width: 8),
+          Expanded(
+            child: Text('Titik Absensi Sudah Ada', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          ),
+        ],
+      ),
+      content: Text(message, style: const TextStyle(fontSize: 13, height: 1.4)),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Pilih titik lain', style: TextStyle(fontWeight: FontWeight.w700)),
+        ),
+      ],
+    ),
+  );
 }
 
 // ── Widget kecil ─────────────────────────────────────────────────────
@@ -610,6 +651,10 @@ class _TitikAbsenRequestFormPageState extends State<_TitikAbsenRequestFormPage> 
           ],
         ),
       );
+      if (mounted) Navigator.pop(context);
+    } else if (isPointTaken(result)) {
+      await showPointTakenWarning(context, result.message);
+      // Titiknya hanya bisa diganti di peta.
       if (mounted) Navigator.pop(context);
     } else {
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
