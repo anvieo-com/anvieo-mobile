@@ -41,8 +41,10 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
   bool _isLoadingPoints = true;
   String? _pointsError;
 
-  /// Terisi selama peta satelit tampil; layar peta menutupnya saat kembali ke normal.
-  NetworkTileProvider? _satelliteTiles;
+  /// Terisi selama peta satelit (bawaan) tampil; layar peta menutupnya saat pindah ke normal.
+  NetworkTileProvider? _satelliteTiles = _openSatelliteTiles();
+  static NetworkTileProvider _openSatelliteTiles() =>
+      NetworkTileProvider(cachingProvider: const DisabledMapCachingProvider());
   bool get _satellite => _satelliteTiles != null;
 
   @override
@@ -559,8 +561,7 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
   }
 
   void _setSatellite(bool satellite) => setState(() {
-        _satelliteTiles =
-            satellite ? NetworkTileProvider(cachingProvider: const DisabledMapCachingProvider()) : null;
+        _satelliteTiles = satellite ? _openSatelliteTiles() : null;
       });
 
   /// Pilihan peta normal atau satelit, cukup ikon; yang aktif berwarna.

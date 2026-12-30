@@ -93,20 +93,20 @@ void main() {
     expect(find.byType(AttendancePointMarker), findsNWidgets(2));
   });
 
-  testWidgets('peta berganti antara normal dan satelit tanpa memindahkan pin', (tester) async {
+  testWidgets('peta bawaan satelit dan bisa diganti ke normal', (tester) async {
     api.answer = _points([_approved]);
     await open(tester);
     String url() => tester.widget<TileLayer>(find.byType(TileLayer)).urlTemplate!;
-    expect(url(), contains('openstreetmap'));
-
-    await tester.tap(find.byTooltip('Peta satelit'));
-    await tester.pump();
     expect(url(), contains('World_Imagery'));
-    expect(find.byType(AttendancePointMarker), findsOneWidget);
 
     await tester.tap(find.byTooltip('Peta normal'));
     await tester.pump();
     expect(url(), contains('openstreetmap'));
+    expect(find.byType(AttendancePointMarker), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Peta satelit'));
+    await tester.pump();
+    expect(url(), contains('World_Imagery'));
   });
 
   testWidgets('cabang tanpa titik dan kegagalan memuat dibedakan', (tester) async {
