@@ -1,6 +1,8 @@
 /// Tulisan yang dipakai bersama di daftar, detail, dan formulir pengajuan.
 library;
 
+import 'models/pengajuan_models.dart';
+
 const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 
 String _key(String code) => code.trim().toLowerCase().replaceAll(RegExp(r'[\s-]+'), '_');
@@ -28,6 +30,12 @@ String leaveTypeLabel(String? code) => switch (_key(code ?? '')) {
       'personal' => 'Cuti Pribadi',
       _ => code!,
     };
+
+/// `Terpakai 3 dari 12 hari • 2 hari menunggu persetujuan`.
+String leaveUsage(LeaveQuota quota) => [
+      'Terpakai ${quota.used} dari ${quota.total} hari',
+      if (quota.pending > 0) '${quota.pending} hari menunggu persetujuan',
+    ].join(' • ');
 
 /// `2026-12-30` → `30 Des 2026`.
 String requestDate(String? iso) {

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/services/pengajuan_service.dart';
 import 'models/pengajuan_models.dart';
+import 'cuti_list_page.dart';
 import 'pengajuan_form_page.dart';
 
 class PengajuanPage extends StatefulWidget {
@@ -156,7 +157,7 @@ class _PengajuanPageState extends State<PengajuanPage> {
           bgColor: const Color(0xFFFEF3C7),
           title: 'Cuti',
           subtitle: _summary != null ? '${_summary!.cuti.total} pengajuan tahun ini' : 'Pengajuan cuti tahunan / khusus',
-          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PengajuanFormPage(type: 'Cuti'))),
+          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CutiListPage())),
         ),
       ],
     );
@@ -227,7 +228,7 @@ class _PengajuanPageState extends State<PengajuanPage> {
   Widget _quickActionCard(IconData icon, String label, Color iconColor, Color bgColor) {
     return GestureDetector(
       onTap: () {
-        Navigator.push(context, MaterialPageRoute(builder: (_) => PengajuanFormPage(type: label)));
+        Navigator.push(context, MaterialPageRoute(builder: (_) => label == 'Cuti' ? const CutiListPage() : PengajuanFormPage(type: label)));
       },
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 14),
@@ -337,7 +338,7 @@ class _PengajuanPageState extends State<PengajuanPage> {
       trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 14, color: AppColors.textHint),
       onTap: () {
         Navigator.pop(context);
-        Navigator.push(context, MaterialPageRoute(builder: (_) => PengajuanFormPage(type: label)));
+        Navigator.push(context, MaterialPageRoute(builder: (_) => label == 'Cuti' ? const CutiListPage() : PengajuanFormPage(type: label)));
       },
     );
   }

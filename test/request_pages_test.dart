@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:anvieo_mobile/core/api/api_client.dart';
 import 'package:anvieo_mobile/features/dashboard/dashboard_page.dart';
-import 'package:anvieo_mobile/features/pengajuan/cuti_list_page.dart';
 import 'package:anvieo_mobile/features/pengajuan/ijin_list_page.dart';
 import 'package:anvieo_mobile/features/pengajuan/pengajuan_form_page.dart';
 import 'package:anvieo_mobile/features/pengajuan/request_labels.dart';
@@ -44,18 +43,6 @@ const _permits = {
   ],
 };
 
-const _leaves = {
-  'items': [
-    {'id': '1', 'leave_type': 'Annual', 'start_date': '2026-12-28', 'end_date': '2026-12-30', 'total_days': 3, 'reason': 'Acara keluarga di luar kota bersama orang tua dan saudara', 'status': 'pending', 'is_paid': true},
-  ],
-};
-
-const _balance = {
-  'items': [
-    {'total_days': 12, 'used_days': 3, 'carry_forward_days': 2, 'carry_forward_used': 1, 'remaining_days': 10},
-  ],
-};
-
 const _kpi = {
   'year': 2026,
   'attendance': {'total_scheduled_days': 22, 'total_present': 19, 'total_late': 4, 'attendance_rate': 86.4, 'punctuality_rate': 78.9},
@@ -72,10 +59,9 @@ void main() {
     FlutterSecureStorage.setMockInitialValues({});
     ApiClient.instance.dio.httpClientAdapter = api = _Api((options) {
       final path = options.path;
-      if (path.contains('balance')) return _balance;
       if (path.contains('kpi')) return _kpi;
       if (path.contains('tipe')) return const [];
-      return path.contains('cuti') ? _leaves : _permits;
+      return _permits;
     });
   });
 
@@ -117,8 +103,8 @@ void main() {
   });
 
   testWidgets('pengajuan yang menunggu bisa dihapus dari detail', (tester) async {
-    await open(tester, const CutiListPage());
-    await tester.tap(find.text('Cuti Tahunan'));
+    await open(tester, const IjinListPage());
+    await tester.tap(find.text('Pulang Cepat'));
     await settle(tester);
     await tester.tap(find.text('Hapus Pengajuan'));
     await settle(tester);
@@ -129,46 +115,13 @@ void main() {
   });
 
   testWidgets('daftar dimuat ulang setelah pengajuan terkirim', (tester) async {
-    await open(tester, const CutiListPage());
-    await tester.tap(find.text('Ajukan Cuti'));
+    await open(tester, const IjinListPage());
+    await tester.tap(find.text('Ajukan Ijin'));
     await settle(tester);
     final before = api.requests.length;
     Navigator.pop(tester.element(find.byType(PengajuanFormPage)), true);
     await settle(tester);
-    expect(api.requests.skip(before).single.path, endsWith('/cuti'));
-  });
-
-  testWidgets('formulir cuti menandai isian kosong dan mengirim kode aslinya', (tester) async {
-    await open(tester, const PengajuanFormPage(type: 'Cuti'));
-    // 12 + 2 sisa tahun lalu, terpakai 3 + 1.
-    expect(find.text('14 hari'), findsOneWidget);
-    expect(find.text('10 hari'), findsOneWidget);
-    expect(find.text('Pilih jenis pengajuan'), findsNothing);
-
-    await tester.tap(find.text('Kirim Pengajuan'));
-    await tester.pump();
-    expect(find.text('Pilih jenis pengajuan'), findsOneWidget);
-    expect(find.text('Isi alasan pengajuan'), findsOneWidget);
-    expect(api.requests.where((r) => r.method == 'POST'), isEmpty);
-
-    await tester.tap(find.text('Pilih jenis'));
-    await settle(tester);
-    await tester.tap(find.text('Cuti Tahunan'));
-    await settle(tester);
-    expect(find.text('Pilih jenis pengajuan'), findsNothing);
-    for (var i = 0; i < 2; i++) {
-      await tester.tap(find.byIcon(Icons.calendar_today_rounded).at(i));
-      await settle(tester);
-      await tester.tap(find.text('OK'));
-      await settle(tester);
-    }
-    expect(find.text('Lama cuti 1 hari'), findsOneWidget);
-    await tester.enterText(find.byType(TextFormField).first, 'Acara keluarga');
-    await tester.tap(find.text('Kirim Pengajuan'));
-    await settle(tester);
-    final sent = api.requests.singleWhere((r) => r.method == 'POST').data as Map;
-    expect(sent['leave_type'], 'Annual');
-    expect(sent['start_date'], matches(r'^\d{4}-\d{2}-\d{2}$'));
+    expect(api.requests.skip(before).single.path, endsWith('/ijin'));
   });
 
   testWidgets('My KPI memakai tahun berjalan dan bisa ganti tahun', (tester) async {
@@ -248,10 +201,8 @@ void main() {
   for (final (name, page) in <(String, Widget)>[
     ('ijin', const IjinListPage()),
     ('dinas', _trip),
-    ('cuti', const CutiListPage()),
     ('KPI', const DashboardPage()),
     ('formulir ijin', const PengajuanFormPage(type: 'Ijin')),
-    ('formulir cuti', const PengajuanFormPage(type: 'Cuti')),
   ]) {
     testWidgets('$name muat di layar 320 px dengan huruf besar', (tester) async {
       await open(tester, page, size: const Size(320, 2400), textScale: 1.4);

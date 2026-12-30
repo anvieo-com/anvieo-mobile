@@ -80,6 +80,7 @@ class AppConfig {
   static const String pengajuanSummary = '$apiPrefix/pengajuan/summary';
   static const String pengajuanIjin = '$apiPrefix/pengajuan/ijin';
   static const String pengajuanCuti = '$apiPrefix/pengajuan/cuti';
+  static const String pengajuanCutiHitung = '$apiPrefix/pengajuan/cuti/hitung';
   static const String pengajuanCutiBalance = '$apiPrefix/pengajuan/cuti-balance';
   static const String pengajuanMasterTipeIjin = '$apiPrefix/pengajuan/master/tipe-ijin';
   static const String pengajuanMasterTipeCuti = '$apiPrefix/pengajuan/master/tipe-cuti';

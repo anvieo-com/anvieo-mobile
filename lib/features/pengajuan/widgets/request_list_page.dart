@@ -35,8 +35,7 @@ class RequestEntry {
   bool get isPending => status.toLowerCase() == 'pending';
 }
 
-/// Daftar pengajuan (Ijin, Dinas, Cuti): muat, tarik untuk segarkan, detail,
-/// hapus selama masih menunggu, dan tombol membuat pengajuan baru.
+/// Halaman daftar pengajuan (Ijin, Dinas) dengan tombol membuat pengajuan baru.
 class RequestListPage extends StatefulWidget {
   const RequestListPage({
     super.key,
@@ -66,6 +65,84 @@ class RequestListPage extends StatefulWidget {
 }
 
 class _RequestListPageState extends State<RequestListPage> {
+  final _list = GlobalKey<RequestListState>();
+
+  Future<void> _create() async {
+    final sent = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => PengajuanFormPage(type: widget.formType)),
+    );
+    if (sent == true) await _list.currentState?.reload();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20),
+          tooltip: 'Kembali',
+          onPressed: () => Navigator.pop(context),
+        ),
+        title: Text(widget.title),
+      ),
+      body: RequestList(
+        key: _list,
+        icon: widget.icon,
+        color: widget.color,
+        emptyTitle: 'Belum ada pengajuan ${widget.formType.toLowerCase()}',
+        emptyMessage: 'Ketuk "Ajukan ${widget.formType}" untuk membuat pengajuan pertama.',
+        // Ruang bawah supaya kartu terakhir tidak tertutup tombol ajukan.
+        bottomPadding: 112,
+        load: widget.load,
+        toEntry: widget.toEntry,
+        delete: widget.delete,
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: _create,
+        backgroundColor: AppColors.primary,
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.add_rounded),
+        label: Text(
+          'Ajukan ${widget.formType}',
+          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+        ),
+      ),
+    );
+  }
+}
+
+/// Isi daftar pengajuan: muat, tarik untuk segarkan, detail, dan hapus selama
+/// masih menunggu.
+class RequestList extends StatefulWidget {
+  const RequestList({
+    super.key,
+    required this.icon,
+    required this.color,
+    required this.emptyTitle,
+    required this.emptyMessage,
+    required this.load,
+    required this.toEntry,
+    required this.delete,
+    this.bottomPadding = 24,
+  });
+
+  final IconData icon;
+  final Color color;
+  final String emptyTitle;
+  final String emptyMessage;
+  final double bottomPadding;
+  final Future<ApiResponse> Function() load;
+
+  /// Null berarti baris itu tidak termasuk daftar ini.
+  final RequestEntry? Function(Map<String, dynamic> item) toEntry;
+  final Future<ApiResponse> Function(String id) delete;
+
+  @override
+  State<RequestList> createState() => RequestListState();
+}
+
+class RequestListState extends State<RequestList> {
   List<RequestEntry> _entries = const [];
   bool _isLoading = true;
   String? _error;
@@ -73,10 +150,10 @@ class _RequestListPageState extends State<RequestListPage> {
   @override
   void initState() {
     super.initState();
-    _load();
+    reload();
   }
 
-  Future<void> _load() async {
+  Future<void> reload() async {
     final result = await widget.load();
     if (!mounted) return;
     setState(() {
@@ -96,47 +173,20 @@ class _RequestListPageState extends State<RequestListPage> {
 
   void _retry() {
     setState(() => _isLoading = true);
-    _load();
-  }
-
-  Future<void> _create() async {
-    final sent = await Navigator.push<bool>(
-      context,
-      MaterialPageRoute(builder: (_) => PengajuanFormPage(type: widget.formType)),
-    );
-    if (sent == true && mounted) await _load();
+    reload();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20),
-          tooltip: 'Kembali',
-          onPressed: () => Navigator.pop(context),
-        ),
-        title: Text(widget.title),
-      ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator(color: AppColors.primary))
-          : RefreshIndicator(
-              onRefresh: _load,
-              color: AppColors.primary,
-              child: CustomScrollView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                slivers: [_content()],
-              ),
-            ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _create,
-        backgroundColor: AppColors.primary,
-        foregroundColor: Colors.white,
-        icon: const Icon(Icons.add_rounded),
-        label: Text(
-          'Ajukan ${widget.formType}',
-          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-        ),
+    if (_isLoading) {
+      return const Center(child: CircularProgressIndicator(color: AppColors.primary));
+    }
+    return RefreshIndicator(
+      onRefresh: reload,
+      color: AppColors.primary,
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [_content()],
       ),
     );
   }
@@ -158,14 +208,13 @@ class _RequestListPageState extends State<RequestListPage> {
         hasScrollBody: false,
         child: StatePanel(
           icon: widget.icon,
-          title: 'Belum ada pengajuan ${widget.formType.toLowerCase()}',
-          message: 'Ketuk "Ajukan ${widget.formType}" untuk membuat pengajuan pertama.',
+          title: widget.emptyTitle,
+          message: widget.emptyMessage,
         ),
       );
     }
     return SliverPadding(
-      // Ruang bawah supaya kartu terakhir tidak tertutup tombol ajukan.
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 112),
+      padding: EdgeInsets.fromLTRB(16, 16, 16, widget.bottomPadding),
       sliver: SliverList.separated(
         itemCount: _entries.length,
         separatorBuilder: (_, _) => const SizedBox(height: 12),
@@ -225,7 +274,7 @@ class _RequestListPageState extends State<RequestListPage> {
         backgroundColor: result.success ? AppColors.success : AppColors.error,
       ),
     );
-    if (result.success) await _load();
+    if (result.success) await reload();
   }
 }
 
