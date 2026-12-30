@@ -16,7 +16,7 @@ import 'checkin_map_page.dart' show AbsenLocation, AttendancePointMarker;
 /// Halaman Titik Absen: peta OSM full-screen dengan pin marker di tengah.
 /// Geser peta untuk memilih titik, lalu tekan tombol pengajuan untuk
 /// mengajukan titik lokasi absensi baru (masuk ke Portal untuk disetujui).
-/// Titik absen cabang karyawan yang sudah berlaku ikut ditampilkan sebagai marker.
+/// Titik absen semua cabang di wilayah karyawan ikut ditampilkan sebagai marker.
 class TitikAbsenPage extends StatefulWidget {
   const TitikAbsenPage({super.key});
 
@@ -39,7 +39,7 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
 
   List<AbsenLocation> _points = [];
   bool _isLoadingPoints = true;
-  bool _pointsFailed = false;
+  String? _pointsError;
 
   @override
   void initState() {
@@ -54,28 +54,35 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
     super.dispose();
   }
 
-  /// Titik absen cabang karyawan ini, sama dengan yang dipakai peta check-in.
+  /// Titik absen semua cabang di wilayah karyawan ini, termasuk cabangnya sendiri.
   Future<void> _loadPoints() async {
     setState(() {
       _isLoadingPoints = true;
-      _pointsFailed = false;
+      _pointsError = null;
     });
     List<AbsenLocation>? points;
+    var error = '';
     try {
-      final result = await attendanceService.getAttendanceLocations();
+      final result = await attendanceService.getAttendanceLocations(region: true);
+      error = result.message;
       if (result.success && result.data is Map) {
         points = [
           for (final item in (result.data as Map)['items'] as List? ?? const [])
             AbsenLocation.fromJson(Map<String, dynamic>.from(item as Map)),
         ];
       }
-    } catch (error) {
-      debugPrint('[TITIK ABSEN] Daftar titik tidak terbaca: ${error.runtimeType}');
+    } catch (e) {
+      error = '';
+      debugPrint('[TITIK ABSEN] Daftar titik tidak terbaca: ${e.runtimeType}');
     }
     if (!mounted) return;
     setState(() {
       _points = points ?? _points;
-      _pointsFailed = points == null;
+      _pointsError = points != null
+          ? null
+          : error.isEmpty
+              ? 'Titik absen cabang gagal dimuat.'
+              : error;
       _isLoadingPoints = false;
     });
   }
@@ -92,10 +99,18 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
     return nearest;
   }
 
-  void _showPoint(AbsenLocation point) {
-    final position = LatLng(point.lat, point.lng);
-    setState(() => _center = position);
-    _mapController.move(position, _initialZoom);
+  /// Atur peta supaya semua titik di wilayah terlihat sekaligus.
+  void _showPoints() {
+    if (_points.length == 1) {
+      _mapController.move(LatLng(_points.first.lat, _points.first.lng), _initialZoom);
+    } else {
+      _mapController.fitCamera(CameraFit.coordinates(
+        coordinates: [for (final point in _points) LatLng(point.lat, point.lng)],
+        padding: const EdgeInsets.fromLTRB(80, 180, 80, 140),
+        maxZoom: _initialZoom,
+      ));
+    }
+    setState(() => _center = _mapController.camera.center);
   }
 
   Future<void> _initLocation() async {
@@ -511,15 +526,15 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
     );
   }
 
-  /// Titik absen cabang yang paling dekat. Ketuk untuk melihatnya di peta,
+  /// Titik absen yang paling dekat. Ketuk untuk melihat semua titik di wilayah,
   /// karena titik yang jauh berada di luar area peta yang terlihat.
   Widget _nearestPointCard() {
     final nearest = _nearestPoint;
     final (icon, text, onTap) = switch (nearest) {
-      (final point, final meters) => (Icons.apartment_rounded, '${point.name} • ${_distanceLabel(meters)}', () => _showPoint(point)),
+      (final point, final meters) => (Icons.apartment_rounded, '${point.name} • ${_distanceLabel(meters)}', _showPoints),
       null when _isLoadingPoints => (Icons.hourglass_top_rounded, 'Memuat titik absen cabang...', null),
-      null when _pointsFailed => (Icons.refresh_rounded, 'Titik absen cabang gagal dimuat. Ketuk untuk coba lagi.', _loadPoints),
-      null => (Icons.info_outline_rounded, 'Cabang Anda belum punya titik absen.', null),
+      null when _pointsError != null => (Icons.refresh_rounded, '$_pointsError Ketuk untuk coba lagi.', _loadPoints),
+      null => (Icons.info_outline_rounded, 'Belum ada titik absen di wilayah Anda.', null),
     };
     return Material(
       color: AppColors.surface.withValues(alpha: 0.95),
@@ -546,7 +561,10 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
               ),
               if (nearest != null) ...[
                 const SizedBox(width: 8),
-                const Text('Lihat', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF2563EB))),
+                Text(
+                  _points.length > 1 ? 'Lihat ${_points.length} titik' : 'Lihat',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF2563EB)),
+                ),
               ],
             ],
           ),

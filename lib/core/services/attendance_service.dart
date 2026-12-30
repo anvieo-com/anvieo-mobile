@@ -388,12 +388,16 @@ class AttendanceService {
 
   /// Titik lokasi absensi (gudang/workshop) untuk halaman peta check-in.
   /// Item: {id, name, type, address, lat, lng, timezone}.
-  Future<ApiResponse> getAttendanceLocations() async {
+  /// [region]: sertakan titik semua cabang di kota/kabupaten yang sama, hanya untuk dilihat.
+  Future<ApiResponse> getAttendanceLocations({bool region = false}) async {
     try {
-      final response = await _client.dio.get(AppConfig.attendanceLocations);
+      final response = await _client.dio.get(
+        AppConfig.attendanceLocations,
+        queryParameters: region ? {'scope': 'wilayah'} : null,
+      );
       return ApiResponse.fromJson(response.data, null);
     } on DioException catch (e) {
-      return ApiResponse(success: false, code: e.response?.statusCode ?? 500, message: e.message ?? 'Error');
+      return ApiResponse.fromDioError(e);
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }

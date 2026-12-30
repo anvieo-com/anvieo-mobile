@@ -75,6 +75,9 @@ class ApiClient {
 
   Dio get dio => _dio;
 
+  /// Dipanggil saat server menolak sesi ini karena passwordnya baru direset HR.
+  VoidCallback? onPasswordReset;
+
   Future<void> _onRequest(RequestOptions options, RequestInterceptorHandler handler) async {
     final timestamp = (DateTime.now().millisecondsSinceEpoch ~/ 1000).toString();
     options.headers[AppConfig.apiKeyHeader] = AppConfig.apiKey;
@@ -99,6 +102,10 @@ class ApiClient {
   }
 
   Future<void> _onError(DioException error, ErrorInterceptorHandler handler) async {
+    if (error.response?.headers.value('x-password-change-required') == 'true') {
+      onPasswordReset?.call();
+    }
+
     final options = error.requestOptions;
     final isAuthError = error.response?.statusCode == 401;
     final isRefreshCall = options.extra[_extraAuthRefresh] == true;
