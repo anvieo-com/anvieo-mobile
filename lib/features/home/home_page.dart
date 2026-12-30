@@ -10,6 +10,7 @@ import '../../core/services/pengajuan_service.dart';
 import '../../core/services/announcement_service.dart';
 import '../../core/routes/app_routes.dart';
 import '../absen/pages/titik_absen_page.dart';
+import '../absen/pages/attendance_request_page.dart';
 import '../absen/pages/checkin_map_page.dart';
 import '../absen/pages/checkin_selfie_page.dart';
 import '../absen/models/attendance_shift_model.dart';
@@ -956,6 +957,7 @@ class _HomePageState extends State<HomePage> with RouteAware {
   // ── Quick Menu ───────────────────────────────────────────────────
 
   static const _quickMenus = [
+    {'icon': Icons.schedule_rounded, 'label': 'Keterlambatan', 'bg': Color(0xFFFFDC9B)},
     {'icon': Icons.assignment_rounded, 'label': 'Ijin', 'bg': Color(0xFFDBEAFE)},
     {'icon': Icons.card_travel_rounded, 'label': 'Dinas', 'bg': Color(0xFFE0E7FF)},
     {'icon': Icons.event_busy_rounded, 'label': 'Cuti', 'bg': Color(0xFFFEF3C7)},
@@ -991,7 +993,9 @@ class _HomePageState extends State<HomePage> with RouteAware {
   }
 
   void _handleQuickMenuTap(String label) {
-    if (label == 'Ijin') {
+    if (label == 'Keterlambatan') {
+      Navigator.push(context, MaterialPageRoute(builder: (_) => const AttendanceRequestPage()));
+    } else if (label == 'Ijin') {
       Navigator.push(context, MaterialPageRoute(builder: (_) => const IjinListPage()));
     } else if (label == 'Dinas') {
       Navigator.push(

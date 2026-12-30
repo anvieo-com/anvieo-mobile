@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:developer' as developer;
 
 import 'package:dio/dio.dart';
+import 'package:geolocator/geolocator.dart';
 import '../api/api_client.dart';
 import '../api/api_config.dart';
 import '../api/api_models.dart';
@@ -10,6 +11,80 @@ import 'device_info_service.dart';
 
 class AttendanceService {
   final _client = ApiClient.instance;
+
+  Future<ApiResponse> getCorrectionOptions(String? day) =>
+      _correctionGet(AppConfig.attendanceCorrectionOptions, day == null ? null : {'attendance_date': day});
+
+  Future<ApiResponse> getCorrectionRequests() =>
+      _correctionGet(AppConfig.attendanceCorrectionRequests, null);
+
+  Future<ApiResponse> _correctionGet(String path, Map<String, dynamic>? query) async {
+    try {
+      final response = await _client.dio.get(path, queryParameters: query);
+      return ApiResponse.fromJson(response.data, null);
+    } on DioException catch (error) {
+      return _correctionError(error);
+    }
+  }
+
+  Future<ApiResponse> submitCorrection({
+    required String kind,
+    required String date,
+    required int shiftId,
+    required String reason,
+    String? proposedTime,
+  }) async {
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        return ApiResponse(success: false, code: 400, message: 'Aktifkan GPS untuk mengirim pengajuan.');
+      }
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission != LocationPermission.always && permission != LocationPermission.whileInUse) {
+        return ApiResponse(success: false, code: 403, message: 'Izinkan akses lokasi untuk mengirim pengajuan.');
+      }
+      final position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 15),
+        ),
+      );
+      final device = await DeviceInfoService.forAttendance().timeout(
+        const Duration(seconds: 3),
+        onTimeout: () => <String, dynamic>{},
+      );
+      final response = await _client.dio.post(AppConfig.attendanceCorrectionRequests, data: {
+        ...device,
+        'kind': kind,
+        'attendance_date': date,
+        'shift_id': shiftId,
+        'reason': reason,
+        'proposed_local_time': ?proposedTime,
+        'lat': position.latitude,
+        'lng': position.longitude,
+        'gps_accuracy': position.accuracy,
+        'gps_captured_at': position.timestamp.toUtc().toIso8601String(),
+        'is_fake_gps': position.isMocked,
+      });
+      return ApiResponse.fromJson(response.data, null);
+    } on DioException catch (error) {
+      return _correctionError(error);
+    } catch (_) {
+      return ApiResponse(success: false, code: 400, message: 'GPS belum tersedia. Periksa layanan lokasi, lalu coba lagi.');
+    }
+  }
+
+  static ApiResponse _correctionError(DioException error) {
+    final data = error.response?.data;
+    final message = data is Map ? data['message'] ?? data['detail'] : null;
+    return ApiResponse(
+      success: false, code: error.response?.statusCode ?? 500,
+      message: message is String && message.isNotEmpty
+          ? message : 'Gagal menghubungi server pengajuan. Coba lagi.',
+    );
+  }
 
   Future<ApiResponse> getTodayAttendance() async {
     try {
