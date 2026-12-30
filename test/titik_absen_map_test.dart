@@ -82,15 +82,24 @@ void main() {
     expect(find.byType(AttendancePointMarker), findsOneWidget);
   });
 
-  testWidgets('semua cabang di wilayah terlihat sekaligus lewat kartu', (tester) async {
+  testWidgets('titik di wilayah dibuka satu per satu dari dekat', (tester) async {
     const far = {'id': 'b', 'name': 'Agnia Bistro', 'type': 'cabang', 'lat': -6.9500, 'lng': 107.6600, 'radius': 20};
     api.answer = _points([_branch, far]);
     await open(tester);
     expect(find.byType(AttendancePointMarker), findsNothing);
 
+    String shown() => tester.widget<AttendancePointMarker>(find.byType(AttendancePointMarker)).name;
     await tester.tap(find.text('Lihat 2 titik'));
     await tester.pump();
-    expect(find.byType(AttendancePointMarker), findsNWidgets(2));
+    expect(shown(), 'Agnia Guesthouse');
+
+    await tester.tap(find.text('1/2 Berikutnya'));
+    await tester.pump();
+    expect(shown(), 'Agnia Bistro');
+
+    await tester.tap(find.text('2/2 Berikutnya'));
+    await tester.pump();
+    expect(shown(), 'Agnia Guesthouse');
   });
 
   testWidgets('peta bawaan satelit dan bisa diganti ke normal', (tester) async {

@@ -955,6 +955,7 @@ class _HomePageState extends State<HomePage> with RouteAware {
         HomeMenu.leave,
         HomeMenu.attendanceLocations,
         HomeMenu.performance,
+        HomeMenu.attendance, // bersama "Lainnya" mengisi dua baris penuh
       ],
       onShowAll: () => Navigator.of(context).push<void>(
         MaterialPageRoute(builder: (_) => const AllMenusPage()),

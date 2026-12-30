@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show max;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -29,7 +30,7 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
   StreamSubscription<Position>? _positionStream;
 
   static const _defaultCenter = LatLng(-6.9175, 107.6191); // Fallback Bandung
-  static const double _initialZoom = 16.5;
+  static const double _initialZoom = 18.5; // radius 20 meter dan bangunannya terlihat jelas
 
   LatLng _center = _defaultCenter;
   Position? _userPosition;
@@ -40,6 +41,7 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
   List<AbsenLocation> _points = [];
   bool _isLoadingPoints = true;
   String? _pointsError;
+  String? _shownPointId; // titik yang sedang dibuka lewat kartu; null = belum ada
 
   /// Terisi selama peta satelit (bawaan) tampil; layar peta menutupnya saat pindah ke normal.
   NetworkTileProvider? _satelliteTiles = _openSatelliteTiles();
@@ -93,30 +95,26 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
     });
   }
 
-  /// Titik terdekat dari posisi GPS, atau dari pin bila GPS belum terbaca.
-  (AbsenLocation, double)? get _nearestPoint {
+  /// Titik di wilayah dan jaraknya, dari yang terdekat ke GPS. Bukan dari pin, karena pin
+  /// ikut pindah saat titik dibuka dan urutannya akan berubah.
+  List<(AbsenLocation, double)> get _pointsByDistance {
     final gps = _userPosition;
-    final from = gps == null ? _center : LatLng(gps.latitude, gps.longitude);
-    (AbsenLocation, double)? nearest;
-    for (final point in _points) {
-      final meters = const Distance().distance(from, LatLng(point.lat, point.lng));
-      if (nearest == null || meters < nearest.$2) nearest = (point, meters);
-    }
-    return nearest;
+    final from = gps == null ? _defaultCenter : LatLng(gps.latitude, gps.longitude);
+    return [
+      for (final point in _points) (point, const Distance().distance(from, LatLng(point.lat, point.lng))),
+    ]..sort((a, b) => a.$2.compareTo(b.$2));
   }
 
-  /// Atur peta supaya semua titik di wilayah terlihat sekaligus.
-  void _showPoints() {
-    if (_points.length == 1) {
-      _mapController.move(LatLng(_points.first.lat, _points.first.lng), _initialZoom);
-    } else {
-      _mapController.fitCamera(CameraFit.coordinates(
-        coordinates: [for (final point in _points) LatLng(point.lat, point.lng)],
-        padding: const EdgeInsets.fromLTRB(80, 180, 80, 140),
-        maxZoom: _initialZoom,
-      ));
-    }
-    setState(() => _center = _mapController.camera.center);
+  /// Buka titik satu per satu dari dekat; memuat semuanya sekaligus membuat peta terlalu jauh.
+  void _showNextPoint() {
+    final points = _pointsByDistance;
+    final next = points[(points.indexWhere((item) => item.$1.id == _shownPointId) + 1) % points.length].$1;
+    final position = LatLng(next.lat, next.lng);
+    setState(() {
+      _shownPointId = next.id;
+      _center = position;
+    });
+    _mapController.move(position, _initialZoom);
   }
 
   Future<void> _initLocation() async {
@@ -214,7 +212,10 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
   void _recenterToUser() {
     if (_userPosition == null) return;
     final position = LatLng(_userPosition!.latitude, _userPosition!.longitude);
-    setState(() => _center = position);
+    setState(() {
+      _shownPointId = null;
+      _center = position;
+    });
     _mapController.move(position, _initialZoom);
   }
 
@@ -598,12 +599,14 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
     );
   }
 
-  /// Titik absen yang paling dekat. Ketuk untuk melihat semua titik di wilayah,
-  /// karena titik yang jauh berada di luar area peta yang terlihat.
+  /// Titik absen yang paling dekat. Ketuk untuk membukanya di peta, ketuk lagi untuk
+  /// titik berikutnya, karena titik yang jauh berada di luar area yang terlihat.
   Widget _nearestPointCard() {
-    final nearest = _nearestPoint;
+    final points = _pointsByDistance;
+    final shown = points.indexWhere((item) => item.$1.id == _shownPointId);
+    final nearest = points.isEmpty ? null : points[max(shown, 0)];
     final (icon, text, onTap) = switch (nearest) {
-      (final point, final meters) => (Icons.apartment_rounded, '${point.name} • ${_distanceLabel(meters)}', _showPoints),
+      (final point, final meters) => (Icons.apartment_rounded, '${point.name} • ${_distanceLabel(meters)}', _showNextPoint),
       null when _isLoadingPoints => (Icons.hourglass_top_rounded, 'Memuat titik absen cabang...', null),
       null when _pointsError != null => (Icons.refresh_rounded, '$_pointsError Ketuk untuk coba lagi.', _loadPoints),
       null => (Icons.info_outline_rounded, 'Belum ada titik absen di wilayah Anda.', null),
@@ -634,7 +637,11 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
               if (nearest != null) ...[
                 const SizedBox(width: 8),
                 Text(
-                  _points.length > 1 ? 'Lihat ${_points.length} titik' : 'Lihat',
+                  points.length == 1
+                      ? 'Lihat'
+                      : shown < 0
+                          ? 'Lihat ${points.length} titik'
+                          : '${shown + 1}/${points.length} Berikutnya',
                   style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF2563EB)),
                 ),
               ],

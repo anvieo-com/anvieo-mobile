@@ -144,6 +144,18 @@ class _MenuTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final text = Text(
+      label,
+      textAlign: TextAlign.center,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+        color: AppColors.textPrimary,
+        fontSize: _menuLabelFontSize,
+        fontWeight: FontWeight.w600,
+        height: 1.25,
+      ),
+    );
     return Semantics(
       button: true,
       child: Material(
@@ -162,18 +174,8 @@ class _MenuTile extends StatelessWidget {
               children: [
                 MenuIcon(icon),
                 const SizedBox(height: 6),
-                Text(
-                  label,
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: AppColors.textPrimary,
-                    fontSize: _menuLabelFontSize,
-                    fontWeight: FontWeight.w600,
-                    height: 1.25,
-                  ),
-                ),
+                // Satu kata tidak dipenggal di layar kecil atau huruf besar, tetapi mengecil.
+                if (label.contains(' ')) text else FittedBox(fit: BoxFit.scaleDown, child: text),
               ],
             ),
           ),
