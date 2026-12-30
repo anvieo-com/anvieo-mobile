@@ -159,7 +159,9 @@ class AuthService {
         (data) => LoginResponseData.fromJson(data),
       );
 
-      if (apiResponse.success) {
+      // Sesi password sementara tidak disimpan: menutup aplikasi sebelum
+      // menggantinya kembali ke halaman login.
+      if (apiResponse.success && apiResponse.data?.mustChangePassword != true) {
         final data = apiResponse.data;
         if (data?.token != null) {
           await _client.saveTokens(data!.token!.accessToken, data.token!.refreshToken);
@@ -426,7 +428,13 @@ class AuthService {
     }
   }
 
-  Future<ApiResponse> changePassword(String oldPassword, String newPassword) async {
+  /// [accessToken] hanya diisi saat mengganti password sementara, karena
+  /// sesinya belum disimpan.
+  Future<ApiResponse> changePassword(
+    String oldPassword,
+    String newPassword, {
+    String? accessToken,
+  }) async {
     try {
       final response = await _client.dio.post(
         AppConfig.changePassword,
@@ -434,6 +442,9 @@ class AuthService {
           'old_password': oldPassword,
           'new_password': newPassword,
         },
+        options: accessToken == null
+            ? null
+            : Options(headers: {'Authorization': 'Bearer $accessToken'}),
       );
       return ApiResponse.fromJson(response.data, null);
     } on DioException catch (e) {

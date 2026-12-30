@@ -14,6 +14,7 @@ import '../../core/routes/app_routes.dart';
 import '../../core/auth/auth_service.dart';
 import '../../core/storage/tenant_storage.dart';
 import 'forgot_password_page.dart';
+import 'new_password_page.dart';
 import 'login_grid_background.dart';
 import 'terms_of_service_sheet.dart';
 import 'privacy_policy_sheet.dart';
@@ -91,7 +92,21 @@ class _LoginPageState extends State<LoginPage> {
 
     setState(() => _isLoading = false);
 
-    if (response.success) {
+    final session = response.data;
+    if (response.success && session != null && session.mustChangePassword) {
+      final temporaryPassword = _passwordController.text;
+      _passwordController.clear();
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => NewPasswordPage(
+            username: _usernameController.text.trim(),
+            temporaryPassword: temporaryPassword,
+            accessToken: session.token?.accessToken ?? '',
+          ),
+        ),
+      );
+    } else if (response.success) {
       Navigator.pushReplacementNamed(context, AppRoutes.main, arguments: {'fromLogin': true});
     } else {
       _showErrorSnackBar(response.message);
