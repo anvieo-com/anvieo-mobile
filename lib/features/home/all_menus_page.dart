@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+import '../../core/services/branch_service.dart';
 import '../../core/theme/app_colors.dart';
+import '../approval/approval_page.dart';
 import '../absen/absen_page.dart';
 import '../absen/pages/titik_absen_page.dart';
 import '../dashboard/dashboard_page.dart';
@@ -20,12 +22,13 @@ class _AllMenusPageState extends State<AllMenusPage> {
   static const _filters = ['Semua', 'Kehadiran', 'Perijinan', 'Kinerja'];
 
   static const _allMenus = [
-    {'icon': Icons.fingerprint_rounded, 'label': 'Absen', 'bg': Color(0xFFDBEAFE), 'filter': 1},
-    {'icon': Icons.place_rounded, 'label': 'Titik Absen', 'bg': Color(0xFFEDE9FE), 'filter': 1},
-    {'icon': Icons.assignment_rounded, 'label': 'Ijin', 'bg': Color(0xFFDBEAFE), 'filter': 2},
-    {'icon': Icons.card_travel_rounded, 'label': 'Dinas', 'bg': Color(0xFFE0E7FF), 'filter': 2},
-    {'icon': Icons.event_busy_rounded, 'label': 'Cuti', 'bg': Color(0xFFFEF3C7), 'filter': 2},
-    {'icon': Icons.insights_rounded, 'label': 'My KPI', 'bg': Color(0xFFD1FAE5), 'filter': 3},
+    {'icon': Icons.fingerprint_rounded, 'label': 'Absen', 'feature': AppFeature.attendance, 'bg': Color(0xFFDBEAFE), 'filter': 1},
+    {'icon': Icons.place_rounded, 'label': 'Titik Absen', 'feature': AppFeature.attendance, 'bg': Color(0xFFEDE9FE), 'filter': 1},
+    {'icon': Icons.assignment_rounded, 'label': 'Ijin', 'feature': AppFeature.permit, 'bg': Color(0xFFDBEAFE), 'filter': 2},
+    {'icon': Icons.card_travel_rounded, 'label': 'Dinas', 'feature': AppFeature.permit, 'bg': Color(0xFFE0E7FF), 'filter': 2},
+    {'icon': Icons.event_busy_rounded, 'label': 'Cuti', 'feature': AppFeature.leave, 'bg': Color(0xFFFEF3C7), 'filter': 2},
+    {'icon': Icons.fact_check_rounded, 'label': 'Persetujuan', 'feature': AppFeature.approval, 'bg': Color(0xFFFFE4E6), 'filter': 2},
+    {'icon': Icons.insights_rounded, 'label': 'My KPI', 'feature': AppFeature.kpi, 'bg': Color(0xFFD1FAE5), 'filter': 3},
   ];
 
   @override
@@ -55,6 +58,8 @@ class _AllMenusPageState extends State<AllMenusPage> {
       );
     } else if (label == 'Cuti') {
       Navigator.push(context, MaterialPageRoute(builder: (_) => const CutiListPage()));
+    } else if (label == 'Persetujuan') {
+      Navigator.push(context, MaterialPageRoute(builder: (_) => const ApprovalPage()));
     } else if (label == 'My KPI') {
       Navigator.push(context, MaterialPageRoute(builder: (_) => const DashboardPage()));
     }
@@ -63,9 +68,10 @@ class _AllMenusPageState extends State<AllMenusPage> {
   @override
   Widget build(BuildContext context) {
     final query = _searchController.text.toLowerCase();
-    var filtered = _selectedFilter == 0
-        ? _allMenus
-        : _allMenus.where((m) => m['filter'] == _selectedFilter).toList();
+    final access = branchService.access.value;
+    var filtered = _allMenus
+        .where((m) => access.can(m['feature'] as String) && (_selectedFilter == 0 || m['filter'] == _selectedFilter))
+        .toList();
     if (query.isNotEmpty) {
       filtered = filtered.where((m) => (m['label'] as String).toLowerCase().contains(query)).toList();
     }

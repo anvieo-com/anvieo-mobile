@@ -5,7 +5,7 @@ class AppConfig {
   // SERVER
   // ──────────────────────────────────────────────
   //static const String baseUrl = 'http://192.168.0.187:8000';
-  static const String baseUrl = 'https://apix.anvieo.com';
+  static const String baseUrl = String.fromEnvironment('ANVIEO_API_URL', defaultValue: 'https://apix.anvieo.com');
   static const String apiPrefix = '/api/v1';
 
   // ──────────────────────────────────────────────
@@ -32,6 +32,8 @@ class AppConfig {
   static const String logout = '$apiPrefix/auth/logout';
   static const String refreshToken = '$apiPrefix/auth/refresh-token';
   static const String me = '$apiPrefix/auth/me';
+  static const String branches = '$apiPrefix/auth/branches';
+  static const String activeBranch = '$apiPrefix/auth/active-branch';
   static const String avatar = '$apiPrefix/auth/avatar';
   static const String tenantInfo = '$apiPrefix/auth/tenant-info';
   static const String forgotPasswordSendOtp = '$apiPrefix/auth/forgot-password/send-otp';
@@ -77,6 +79,7 @@ class AppConfig {
   static const String pengajuanMasterTipeIjin = '$apiPrefix/pengajuan/master/tipe-ijin';
   static const String pengajuanMasterTipeCuti = '$apiPrefix/pengajuan/master/tipe-cuti';
   static const String announcements = '$apiPrefix/announcements';
+  static const String approvals = '$apiPrefix/approvals';
 
   // ──────────────────────────────────────────────
   // KPI ENDPOINTS

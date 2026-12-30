@@ -7,6 +7,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/services/attendance_service.dart';
+import '../../../core/services/branch_service.dart';
 
 class CheckinLocationResult {
   final String name;
@@ -19,6 +20,9 @@ class CheckinLocationResult {
   final String? fakeAppPackage;
   final String? fakeAppName;
 
+  /// Wilayah titik yang dipilih, dikirim balik ke server saat absen.
+  final String? branchId;
+
   const CheckinLocationResult({
     required this.name,
     required this.userLat,
@@ -29,6 +33,7 @@ class CheckinLocationResult {
     this.realLng,
     this.fakeAppPackage,
     this.fakeAppName,
+    this.branchId,
   });
 }
 
@@ -44,6 +49,9 @@ class AbsenLocation {
   /// Radius absensi titik ini (meter), ditentukan server.
   final double radius;
 
+  /// Wilayah titik ini; null pada server yang belum mengenal wilayah.
+  final String? branchId;
+
   const AbsenLocation({
     required this.id,
     required this.name,
@@ -52,6 +60,7 @@ class AbsenLocation {
     required this.lng,
     this.address,
     this.radius = defaultRadius,
+    this.branchId,
   });
 
   static const double defaultRadius = 30;
@@ -64,6 +73,7 @@ class AbsenLocation {
         lat: (json['lat'] as num).toDouble(),
         lng: (json['lng'] as num).toDouble(),
         radius: (json['radius'] as num?)?.toDouble() ?? defaultRadius,
+        branchId: json['branch_id']?.toString(),
       );
 }
 
@@ -98,6 +108,9 @@ class _CheckinMapPageState extends State<CheckinMapPage> {
   bool _loadingLocations = false;
   String? _locationsError;
   AbsenLocation? _selectedLocation;
+
+  /// Penjelasan bila titik absen bukan di wilayah aktif.
+  String? _placeNote;
 
   /// Titik absensi yang radiusnya mencakup posisi user + jaraknya (m),
   /// terurut dari yang terdekat.
@@ -242,8 +255,15 @@ class _CheckinMapPageState extends State<CheckinMapPage> {
       final res = await attendanceService.getAttendanceLocations();
       if (!mounted) return;
       if (res.success && res.data is Map<String, dynamic>) {
-        final items = (res.data as Map<String, dynamic>)['items'];
+        final data = res.data as Map<String, dynamic>;
+        final items = data['items'];
+        final access = await branchService.load();
+        if (!mounted) return;
         setState(() {
+          _placeNote = access.attendanceNote(
+            data['branch_id']?.toString(),
+            locked: data['locked_by_attendance'] == true,
+          );
           _locations = (items is List ? items : [])
               .whereType<Map>()
               .map((e) => AbsenLocation.fromJson(Map<String, dynamic>.from(e)))
@@ -284,6 +304,7 @@ class _CheckinMapPageState extends State<CheckinMapPage> {
         userLng: pos.longitude,
         accuracyMeters: pos.accuracy,
         isFakeGps: pos.isMocked,
+        branchId: loc.branchId,
         realLat: pos.isMocked == true ? null : pos.latitude,
         realLng: pos.isMocked == true ? null : pos.longitude,
       ),
@@ -573,6 +594,13 @@ class _CheckinMapPageState extends State<CheckinMapPage> {
                       color: inRadius.isNotEmpty ? AppColors.success : AppColors.textSecondary,
                     ),
                   ),
+                  if (_placeNote != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      _placeNote!,
+                      style: const TextStyle(fontSize: 11, height: 1.3, color: AppColors.accent, fontWeight: FontWeight.w600),
+                    ),
+                  ],
                   if (_locationsError != null) ...[
                     const SizedBox(height: 4),
                     Text(
@@ -592,6 +620,8 @@ class _CheckinMapPageState extends State<CheckinMapPage> {
                             ? 'Memuat titik absensi...'
                             : _locationsError != null
                                 ? 'Gagal memuat titik absensi — coba lagi.'
+                                : _locations.isEmpty
+                                ? 'Belum ada titik absen untuk wilayah ini. Hubungi admin HR.'
                                 : 'Dekati salah satu titik absensi (marker biru) hingga masuk ke lingkaran radius, lalu pilih di sini.',
                         style: const TextStyle(fontSize: 11, color: AppColors.textSecondary),
                       ),

@@ -6,19 +6,23 @@ import '../../core/theme/app_colors.dart';
 import '../../core/database/user_database.dart';
 import '../../core/database/attendance_database.dart';
 import '../../core/services/attendance_service.dart';
+import '../../core/services/branch_service.dart';
 import '../../core/services/pengajuan_service.dart';
 import '../../core/services/announcement_service.dart';
+import '../../core/services/approval_service.dart';
 import '../../core/routes/app_routes.dart';
 import '../absen/pages/titik_absen_page.dart';
 import '../absen/pages/checkin_map_page.dart';
 import '../absen/pages/checkin_selfie_page.dart';
 import '../absen/models/attendance_shift_model.dart';
 import '../absen/widgets/attendance_shift_card.dart';
+import '../approval/approval_page.dart';
 import '../inbox/inbox_page.dart';
 import '../pengajuan/ijin_list_page.dart';
 import '../pengajuan/cuti_list_page.dart';
 import '../dashboard/dashboard_page.dart';
 import 'all_menus_page.dart';
+import 'widgets/branch_picker_sheet.dart';
 
 enum ToastType { success, warning, danger }
 
@@ -34,6 +38,7 @@ class _HomePageState extends State<HomePage> with RouteAware {
   String _userNik = '';
   String _userLocation = '';
   String _userUnitBisnis = 'ANVIEO Enterprise';
+  BranchAccess _access = const BranchAccess();
   Uint8List? _avatarBytes;
 
   List<AttendanceShiftModel> _todayShifts = []; // shift yang tampil di kotak biru (hanya yang sudah absen)
@@ -44,10 +49,12 @@ class _HomePageState extends State<HomePage> with RouteAware {
   List<Map<String, dynamic>> _permitsList = [];
   List<Map<String, dynamic>> _announcementsApiList = [];
   bool _isLoadingAnnouncements = false;
+  int _pendingApprovals = 0;
 
   @override
   void initState() {
     super.initState();
+    branchService.access.addListener(_onAccessChanged);
     _bootstrap();
   }
 
@@ -63,7 +70,13 @@ class _HomePageState extends State<HomePage> with RouteAware {
   @override
   void dispose() {
     appRouteObserver.unsubscribe(this);
+    branchService.access.removeListener(_onAccessChanged);
     super.dispose();
+  }
+
+  /// Role atau fiturnya baru diperbarui dari server, mungkin dari halaman lain.
+  void _onAccessChanged() {
+    if (mounted) setState(() => _access = branchService.access.value);
   }
 
   /// Sebuah route di atas Home (mis. Riwayat Absensi, Ijin, Cuti) baru ditutup.
@@ -73,6 +86,7 @@ class _HomePageState extends State<HomePage> with RouteAware {
   void didPopNext() {
     super.didPopNext();
     _syncFromApi();
+    _loadPendingApprovals();
   }
 
   Future<void> _bootstrap() async {
@@ -80,7 +94,15 @@ class _HomePageState extends State<HomePage> with RouteAware {
     await Future.wait([
       _syncFromApi(),
       _loadPermitsAndAnnouncements(),
+      _loadPendingApprovals(),
     ]);
+  }
+
+  /// Jumlah pengajuan yang menunggu keputusan, untuk angka di menu Persetujuan.
+  Future<void> _loadPendingApprovals() async {
+    if (!_access.can(AppFeature.approval)) return;
+    final res = await approvalService.list();
+    if (mounted && res.success) setState(() => _pendingApprovals = res.data!.length);
   }
 
   /// Kotak biru membaca dari SQLite (cache hasil sinkronisasi API) sebagai
@@ -103,6 +125,7 @@ class _HomePageState extends State<HomePage> with RouteAware {
   /// hasil API (bukan dari cache SQLite yang bisa basi). Service menyimpan
   /// snapshot hasil API ke SQLite untuk halaman Riwayat & fallback offline.
   Future<void> _syncFromApi() async {
+    if (!_access.can(AppFeature.attendance)) return;
     try {
       final res = await attendanceService.getTodayAttendance();
       debugPrint('[HOME] syncFromApi response: success=${res.success}, message=${res.message}');
@@ -173,8 +196,8 @@ class _HomePageState extends State<HomePage> with RouteAware {
     try {
       final List<Map<String, dynamic>> permits = [];
 
-      final ijinRes = await pengajuanService.getListIjin(perPage: 5);
-      if (ijinRes.success && ijinRes.data != null) {
+      final ijinRes = _access.can(AppFeature.permit) ? await pengajuanService.getListIjin(perPage: 5) : null;
+      if (ijinRes != null && ijinRes.success && ijinRes.data != null) {
         final rawList = ijinRes.data is List
             ? ijinRes.data as List
             : (ijinRes.data['items'] ?? ijinRes.data['data'] ?? []) as List;
@@ -212,8 +235,8 @@ class _HomePageState extends State<HomePage> with RouteAware {
         }
       }
 
-      final cutiRes = await pengajuanService.getListCuti(perPage: 5);
-      if (cutiRes.success && cutiRes.data != null) {
+      final cutiRes = _access.can(AppFeature.leave) ? await pengajuanService.getListCuti(perPage: 5) : null;
+      if (cutiRes != null && cutiRes.success && cutiRes.data != null) {
         final rawList = cutiRes.data is List
             ? cutiRes.data as List
             : (cutiRes.data['items'] ?? cutiRes.data['data'] ?? []) as List;
@@ -261,6 +284,7 @@ class _HomePageState extends State<HomePage> with RouteAware {
     } catch (_) {}
 
     // Load pengumuman dari API
+    if (!_access.can(AppFeature.announcements)) return;
     try {
       if (mounted) setState(() => _isLoadingAnnouncements = true);
       final annRes = await announcementService.getAnnouncements(limit: 10);
@@ -455,6 +479,7 @@ class _HomePageState extends State<HomePage> with RouteAware {
       fakeAppPackage: result.fakeAppPackage,
       fakeAppName: result.fakeAppName,
       clockInImageId: selfieImage,
+      branchId: result.branchId,
     );
 
     // Tutup loader
@@ -540,6 +565,7 @@ class _HomePageState extends State<HomePage> with RouteAware {
       fakeAppPackage: result.fakeAppPackage,
       fakeAppName: result.fakeAppName,
       clockOutImageId: selfieImage,
+      branchId: result.branchId,
     );
 
     // Tutup loader
@@ -737,6 +763,7 @@ class _HomePageState extends State<HomePage> with RouteAware {
 
   Future<void> _loadUserData() async {
     final user = await UserDatabase.getUser();
+    final access = await branchService.load();
     if (user != null && mounted) {
       Uint8List? bytes;
       final avatarStr = user['avatar']?.toString();
@@ -769,13 +796,35 @@ class _HomePageState extends State<HomePage> with RouteAware {
         _avatarBytes = bytes;
         _userName = user['name'] ?? '';
         _userNik = user['emp_number'] ?? '';
-        _userLocation = location;
+        _userLocation = access.active?.nama ?? location;
+        _access = access;
         _userUnitBisnis = unit;
       });
     }
   }
 
-
+  /// Pindah wilayah, lalu muat ulang absensi: titik dan zona waktunya ikut berganti.
+  Future<void> _pickBranch() async {
+    final previousId = _access.activeId;
+    final switched = await BranchPickerSheet.show(
+      context,
+      access: _access,
+      hasOpenAttendance: _todayShifts.any((s) => s.isCheckedIn && !s.isCheckedOut),
+    );
+    if (!mounted) return;
+    await _loadUserData();
+    if (!mounted || _access.activeId == previousId) return;
+    final active = switched?.active;
+    if (active != null) {
+      _showToast(
+        message: active.canAttend
+            ? 'Wilayah aktif: ${active.nama}'
+            : 'Wilayah aktif: ${active.nama} (hanya melihat, absen tetap di lokasi utama)',
+        type: ToastType.success,
+      );
+    }
+    await _syncFromApi();
+  }
 
   Future<void> _onRefreshAll() async {
     setState(() {
@@ -783,10 +832,12 @@ class _HomePageState extends State<HomePage> with RouteAware {
       _isDayOff = false;
       _noAttendanceToday = false;
     });
+    await branchService.refresh();
+    await _loadUserData(); // fitur role menentukan data mana yang dimuat
     await Future.wait([
-      _loadUserData(),
       _syncFromApi(),
       _loadPermitsAndAnnouncements(),
+      _loadPendingApprovals(),
     ]);
   }
 
@@ -812,8 +863,10 @@ class _HomePageState extends State<HomePage> with RouteAware {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _buildAttendanceCard(),
-                      const SizedBox(height: 14),
+                      if (_access.can(AppFeature.attendance)) ...[
+                        _buildAttendanceCard(),
+                        const SizedBox(height: 14),
+                      ],
                       _buildQuickMenu(),
                       const SizedBox(height: 16),
                       _buildPerizinanSection(),
@@ -859,12 +912,46 @@ class _HomePageState extends State<HomePage> with RouteAware {
               const SizedBox(height: 2),
               Text(_userName.isNotEmpty ? _userName : '', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.textPrimary, height: 1.2)),
               const SizedBox(height: 3),
-              Text(_userLocation.isNotEmpty ? _userLocation : '', style: const TextStyle(fontSize: 8, color: AppColors.textSecondary, height: 1.1)),
+              _buildLocation(),
             ],
           ),
         ),
         _buildNotificationButton(),
       ],
+    );
+  }
+
+  /// Nama lokasi kerja; menjadi tombol bila karyawan punya lebih dari satu wilayah.
+  Widget _buildLocation() {
+    if (!_access.canSwitch) {
+      return Text(_userLocation, style: const TextStyle(fontSize: 8, color: AppColors.textSecondary, height: 1.1));
+    }
+    return Semantics(
+      button: true,
+      label: 'Ganti wilayah',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: _pickBranch,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.location_on_rounded, size: 14, color: AppColors.accent),
+              const SizedBox(width: 3),
+              Flexible(
+                child: Text(
+                  _userLocation.isNotEmpty ? _userLocation : 'Pilih wilayah',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.accent, height: 1.2),
+                ),
+              ),
+              const Icon(Icons.expand_more_rounded, size: 16, color: AppColors.accent),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -956,18 +1043,20 @@ class _HomePageState extends State<HomePage> with RouteAware {
   // ── Quick Menu ───────────────────────────────────────────────────
 
   static const _quickMenus = [
-    {'icon': Icons.assignment_rounded, 'label': 'Ijin', 'bg': Color(0xFFDBEAFE)},
-    {'icon': Icons.card_travel_rounded, 'label': 'Dinas', 'bg': Color(0xFFE0E7FF)},
-    {'icon': Icons.event_busy_rounded, 'label': 'Cuti', 'bg': Color(0xFFFEF3C7)},
-    {'icon': Icons.place_rounded, 'label': 'Titik Absen', 'bg': Color(0xFFEDE9FE)},
-    {'icon': Icons.insights_rounded, 'label': 'My KPI', 'bg': Color(0xFFD1FAE5)},
+    {'icon': Icons.fact_check_rounded, 'label': 'Persetujuan', 'feature': AppFeature.approval, 'bg': Color(0xFFFFE4E6)},
+    {'icon': Icons.assignment_rounded, 'label': 'Ijin', 'feature': AppFeature.permit, 'bg': Color(0xFFDBEAFE)},
+    {'icon': Icons.card_travel_rounded, 'label': 'Dinas', 'feature': AppFeature.permit, 'bg': Color(0xFFE0E7FF)},
+    {'icon': Icons.event_busy_rounded, 'label': 'Cuti', 'feature': AppFeature.leave, 'bg': Color(0xFFFEF3C7)},
+    {'icon': Icons.place_rounded, 'label': 'Titik Absen', 'feature': AppFeature.attendance, 'bg': Color(0xFFEDE9FE)},
+    {'icon': Icons.insights_rounded, 'label': 'My KPI', 'feature': AppFeature.kpi, 'bg': Color(0xFFD1FAE5)},
     {'icon': Icons.arrow_forward_rounded, 'label': 'Lainnya', 'bg': Color(0xFFF3F4F6)},
   ];
 
   Widget _buildQuickMenu() {
     final List<List<Map<String, dynamic>>> rows = [];
-    for (var i = 0; i < _quickMenus.length; i += 4) {
-      rows.add(_quickMenus.sublist(i, (i + 4 < _quickMenus.length) ? i + 4 : _quickMenus.length));
+    final menus = _quickMenus.where((m) => m['feature'] == null || _access.can(m['feature'] as String)).toList();
+    for (var i = 0; i < menus.length; i += 4) {
+      rows.add(menus.sublist(i, (i + 4 < menus.length) ? i + 4 : menus.length));
     }
 
     return Column(
@@ -1009,6 +1098,8 @@ class _HomePageState extends State<HomePage> with RouteAware {
       Navigator.push(context, MaterialPageRoute(builder: (_) => const CutiListPage()));
     } else if (label == 'Titik Absen') {
       Navigator.push(context, MaterialPageRoute(builder: (_) => const TitikAbsenPage()));
+    } else if (label == 'Persetujuan') {
+      Navigator.push(context, MaterialPageRoute(builder: (_) => const ApprovalPage()));
     } else if (label == 'My KPI') {
       Navigator.push(context, MaterialPageRoute(builder: (_) => const DashboardPage()));
     } else {
@@ -1037,7 +1128,12 @@ class _HomePageState extends State<HomePage> with RouteAware {
               width: 34,
               height: 34,
               decoration: BoxDecoration(color: item['bg'] as Color, borderRadius: BorderRadius.circular(8)),
-              child: Icon(item['icon'] as IconData, color: isLainnya ? AppColors.textSecondary : AppColors.primary, size: 18),
+              child: Badge(
+                isLabelVisible: label == 'Persetujuan' && _pendingApprovals > 0,
+                label: Text('$_pendingApprovals'),
+                backgroundColor: AppColors.error,
+                child: Icon(item['icon'] as IconData, color: isLainnya ? AppColors.textSecondary : AppColors.primary, size: 18),
+              ),
             ),
             const SizedBox(height: 6),
             Text(
@@ -1072,46 +1168,50 @@ class _HomePageState extends State<HomePage> with RouteAware {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            const Text('Perizinan', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
-          ],
-        ),
-        const SizedBox(height: 10),
-        if (_permitsList.isNotEmpty)
-          SizedBox(
-            height: 100,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: _permitsList.length,
-              separatorBuilder: (context, index) => const SizedBox(width: 10),
-              itemBuilder: (context, i) => _permitSliderCard(_permitsList[i]),
+        if (_access.can(AppFeature.leave) || _access.can(AppFeature.permit)) ...[
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text('Perizinan', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (_permitsList.isNotEmpty)
+            SizedBox(
+              height: 100,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: _permitsList.length,
+                separatorBuilder: (context, index) => const SizedBox(width: 10),
+                itemBuilder: (context, i) => _permitSliderCard(_permitsList[i]),
+              ),
+            )
+          else
+            _buildEmptyBox(
+              icon: Icons.assignment_late_outlined,
+              message: 'Tidak ada data perizinan',
             ),
-          )
-        else
-          _buildEmptyBox(
-            icon: Icons.assignment_late_outlined,
-            message: 'Tidak ada data perizinan',
-          ),
-        const SizedBox(height: 18),
-        const Text('Pengumuman', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
-        const SizedBox(height: 10),
-        if (_isLoadingAnnouncements)
-          const Center(child: Padding(
-            padding: EdgeInsets.symmetric(vertical: 16),
-            child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
-          ))
-        else if (_announcementsApiList.isNotEmpty)
-          ..._announcementsApiList.map((a) => Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: _announcementCard(a),
-          ))
-        else
-          _buildEmptyBox(
-            icon: Icons.campaign_outlined,
-            message: 'Tidak ada data pengumuman',
-          ),
+          const SizedBox(height: 18),
+        ],
+        if (_access.can(AppFeature.announcements)) ...[
+          const Text('Pengumuman', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
+          const SizedBox(height: 10),
+          if (_isLoadingAnnouncements)
+            const Center(child: Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+            ))
+          else if (_announcementsApiList.isNotEmpty)
+            ..._announcementsApiList.map((a) => Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: _announcementCard(a),
+            ))
+          else
+            _buildEmptyBox(
+              icon: Icons.campaign_outlined,
+              message: 'Tidak ada data pengumuman',
+            ),
+        ],
       ],
     );
   }

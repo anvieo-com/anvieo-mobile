@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import '../../core/services/branch_service.dart';
 import '../home/home_page.dart';
 import '../dashboard/dashboard_page.dart';
 import '../absen/absen_page.dart';
@@ -16,20 +17,33 @@ class MainPage extends StatefulWidget {
 }
 
 class _MainPageState extends State<MainPage> {
-  int _currentIndex = 0;
+  /// Menu baru disusun setelah fitur role terbaca, supaya tab yang ditutup tidak sempat tampil.
+  bool _ready = false;
 
-  final List<Widget> _pages = const [
-    HomePage(),
-    DashboardPage(),
-    SizedBox.shrink(), // Index 2 placeholder (Garda AI opens bottom sheet overlay)
-    AbsenPage(),
-    ProfilPage(),
-  ];
+  static const _garda = 'garda';
+
+  /// Tab yang terbuka bagi role ini; urutannya sama dengan bilah bawah.
+  List<(String, Widget)> get _tabs {
+    final access = branchService.access.value;
+    return [
+      ('home', const HomePage()),
+      if (access.can(AppFeature.kpi)) ('kpi', const DashboardPage()),
+      (_garda, const SizedBox.shrink()), // membuka lembar Garda AI, bukan halaman
+      if (access.can(AppFeature.attendance)) ('riwayat', const AbsenPage()),
+      ('profil', const ProfilPage()),
+    ];
+  }
+
+  String _current = 'home';
 
   @override
   void initState() {
     super.initState();
     gardaAiController.addListener(_onGardaUpdate);
+    branchService.access.addListener(_onAccessChanged);
+    branchService.load().then((_) {}, onError: (_) {}).whenComplete(() {
+      if (mounted) setState(() => _ready = true);
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final args = ModalRoute.of(context)?.settings.arguments as Map<String, dynamic>?;
       if (args != null && args['fromLogin'] == true) {
@@ -41,11 +55,16 @@ class _MainPageState extends State<MainPage> {
   @override
   void dispose() {
     gardaAiController.removeListener(_onGardaUpdate);
+    branchService.access.removeListener(_onAccessChanged);
     super.dispose();
   }
 
   void _onGardaUpdate() {
     if (mounted) setState(() {});
+  }
+
+  void _onAccessChanged() {
+    if (mounted && _ready) setState(() {});
   }
 
   void _showLoginSuccessToast() {
@@ -113,12 +132,11 @@ class _MainPageState extends State<MainPage> {
 
   @override
   Widget build(BuildContext context) {
-    int activePageIndex = _currentIndex == 2 ? 0 : _currentIndex;
-    if (_pages.isEmpty) {
-      activePageIndex = 0;
-    } else if (activePageIndex < 0 || activePageIndex >= _pages.length) {
-      activePageIndex = 0;
-    }
+    if (!_ready) return const Scaffold();
+    final tabs = _tabs;
+    // Tab yang sedang dibuka bisa hilang bila fiturnya baru ditutup: kembali ke Home.
+    final found = tabs.indexWhere((tab) => tab.$1 == _current);
+    final index = found < 0 ? 0 : found;
 
     return PopScope(
       canPop: false,
@@ -133,63 +151,45 @@ class _MainPageState extends State<MainPage> {
       child: Stack(
         children: [
           Scaffold(
-            body: IndexedStack(index: activePageIndex, children: _pages),
+            body: IndexedStack(
+              index: index,
+              children: [for (final (name, page) in tabs) KeyedSubtree(key: ValueKey(name), child: page)],
+            ),
             bottomNavigationBar: BottomNavigationBar(
-              currentIndex: (_currentIndex >= 0 && _currentIndex < _pages.length) ? _currentIndex : 0,
+              currentIndex: index,
               type: BottomNavigationBarType.fixed,
               selectedFontSize: 11,
               unselectedFontSize: 11,
               onTap: (i) {
-                if (i == 2) {
+                if (tabs[i].$1 == _garda) {
                   gardaAiController.openChat();
                 } else {
-                  setState(() => _currentIndex = i);
+                  setState(() => _current = tabs[i].$1);
                 }
               },
-              items: [
-                const BottomNavigationBarItem(
-                  icon: Icon(Icons.home_outlined),
-                  activeIcon: Icon(Icons.home_rounded),
-                  label: 'Home',
-                ),
-                const BottomNavigationBarItem(
-                  icon: Icon(Icons.analytics_outlined),
-                  activeIcon: Icon(Icons.analytics_rounded),
-                  label: 'My KPI',
-                ),
-                BottomNavigationBarItem(
-                  icon: Transform.translate(
-                    offset: const Offset(0, -2),
-                    child: GardaAiSphere(
-                      size: 38,
-                      onTap: () => gardaAiController.openChat(),
-                    ),
-                  ),
-                  activeIcon: Transform.translate(
-                    offset: const Offset(0, -2),
-                    child: GardaAiSphere(
-                      size: 38,
-                      onTap: () => gardaAiController.openChat(),
-                    ),
-                  ),
-                  label: '',
-                ),
-                const BottomNavigationBarItem(
-                  icon: Icon(Icons.history_rounded),
-                  activeIcon: Icon(Icons.history_rounded),
-                  label: 'Riwayat',
-                ),
-                const BottomNavigationBarItem(
-                  icon: Icon(Icons.person_outline_rounded),
-                  activeIcon: Icon(Icons.person_rounded),
-                  label: 'Profil',
-                ),
-              ],
+              items: [for (final (name, _) in tabs) _navItem(name)],
             ),
           ),
           const GardaAiChatSheet(),
         ],
       ),
     );
+  }
+
+  BottomNavigationBarItem _navItem(String name) {
+    if (name == _garda) {
+      final sphere = Transform.translate(
+        offset: const Offset(0, -2),
+        child: GardaAiSphere(size: 38, onTap: () => gardaAiController.openChat()),
+      );
+      return BottomNavigationBarItem(icon: sphere, activeIcon: sphere, label: '');
+    }
+    final (icon, activeIcon, label) = switch (name) {
+      'kpi' => (Icons.analytics_outlined, Icons.analytics_rounded, 'My KPI'),
+      'riwayat' => (Icons.history_rounded, Icons.history_rounded, 'Riwayat'),
+      'profil' => (Icons.person_outline_rounded, Icons.person_rounded, 'Profil'),
+      _ => (Icons.home_outlined, Icons.home_rounded, 'Home'),
+    };
+    return BottomNavigationBarItem(icon: Icon(icon), activeIcon: Icon(activeIcon), label: label);
   }
 }

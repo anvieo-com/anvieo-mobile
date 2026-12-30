@@ -14,7 +14,7 @@ class AnnouncementService {
       );
       return ApiResponse.fromJson(response.data, null);
     } on DioException catch (e) {
-      return ApiResponse(success: false, code: e.response?.statusCode ?? 500, message: e.message ?? 'Error');
+      return ApiResponse.fromDioError(e);
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }

@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/database/attendance_database.dart';
 import '../../core/services/attendance_service.dart';
+import '../../core/api/api_models.dart';
+import '../../core/services/branch_service.dart';
 import '../../core/services/pengajuan_service.dart';
 import 'models/attendance_shift_model.dart';
 import 'pages/checkin_map_page.dart';
@@ -39,10 +41,27 @@ class _AbsenPageState extends State<AbsenPage> {
     return int.tryParse(value.toString()) ?? 0;
   }
 
+  String? _branchId = branchService.activeBranchId.value;
+
   @override
   void initState() {
     super.initState();
+    branchService.activeBranchId.addListener(_onBranchChanged);
     _loadData();
+  }
+
+  @override
+  void dispose() {
+    branchService.activeBranchId.removeListener(_onBranchChanged);
+    super.dispose();
+  }
+
+  /// Halaman ini tetap hidup di balik tab lain, jadi muat ulang saat wilayah berganti.
+  void _onBranchChanged() {
+    final previous = _branchId;
+    _branchId = branchService.activeBranchId.value;
+    // Dari null berarti wilayah baru terbaca saat aplikasi dibuka, bukan berganti.
+    if (mounted && previous != null) _loadData();
   }
 
   Future<void> _loadData() async {
@@ -71,23 +90,7 @@ class _AbsenPageState extends State<AbsenPage> {
         _focusedMonth.month,
       );
 
-      // Load Ijin, Lembur, Dinas & Sakit
-      try {
-        final ijinRes = await pengajuanService.listIjin(page: 1, perPage: 100);
-        if (ijinRes.success && ijinRes.data is Map<String, dynamic>) {
-          final items = (ijinRes.data as Map<String, dynamic>)['items'] as List<dynamic>? ?? [];
-          _ijinList = items.whereType<Map<String, dynamic>>().toList();
-        }
-      } catch (_) {}
-
-      // Load Cuti
-      try {
-        final cutiRes = await pengajuanService.listCuti(page: 1, perPage: 100);
-        if (cutiRes.success && cutiRes.data is Map<String, dynamic>) {
-          final items = (cutiRes.data as Map<String, dynamic>)['items'] as List<dynamic>? ?? [];
-          _cutiList = items.whereType<Map<String, dynamic>>().toList();
-        }
-      } catch (_) {}
+      await _loadPermits();
     } catch (e) {
       if (mounted) _showSnackBar('Gagal memuat data: $e', false);
     }
@@ -108,25 +111,26 @@ class _AbsenPageState extends State<AbsenPage> {
         _focusedMonth.month,
       );
 
-      try {
-        final ijinRes = await pengajuanService.listIjin(page: 1, perPage: 100);
-        if (ijinRes.success && ijinRes.data is Map<String, dynamic>) {
-          final items = (ijinRes.data as Map<String, dynamic>)['items'] as List<dynamic>? ?? [];
-          _ijinList = items.whereType<Map<String, dynamic>>().toList();
-        }
-      } catch (_) {}
-
-      try {
-        final cutiRes = await pengajuanService.listCuti(page: 1, perPage: 100);
-        if (cutiRes.success && cutiRes.data is Map<String, dynamic>) {
-          final items = (cutiRes.data as Map<String, dynamic>)['items'] as List<dynamic>? ?? [];
-          _cutiList = items.whereType<Map<String, dynamic>>().toList();
-        }
-      } catch (_) {}
+      await _loadPermits();
     } catch (e) {
       if (mounted) _showSnackBar('Gagal memuat riwayat: $e', false);
     }
     if (mounted) setState(() {});
+  }
+
+  /// Ijin (termasuk lembur, dinas, dan sakit) serta cuti untuk kalender, bila fiturnya dibuka role.
+  Future<void> _loadPermits() async {
+    final access = branchService.access.value;
+    try {
+      if (access.can(AppFeature.permit)) _ijinList = _items(await pengajuanService.listIjin(page: 1, perPage: 100)) ?? _ijinList;
+      if (access.can(AppFeature.leave)) _cutiList = _items(await pengajuanService.listCuti(page: 1, perPage: 100)) ?? _cutiList;
+    } catch (_) {}
+  }
+
+  List<Map<String, dynamic>>? _items(ApiResponse res) {
+    if (!res.success || res.data is! Map<String, dynamic>) return null;
+    final items = (res.data as Map<String, dynamic>)['items'] as List<dynamic>? ?? [];
+    return items.whereType<Map<String, dynamic>>().toList();
   }
 
   List<Map<String, dynamic>> _getPermitsForDate(String dateStr) {
@@ -186,6 +190,7 @@ class _AbsenPageState extends State<AbsenPage> {
         fakeAppPackage: result.fakeAppPackage,
         fakeAppName: result.fakeAppName,
         clockInImageId: selfieImage,
+        branchId: result.branchId,
       );
       if (mounted) {
         _showSnackBar(res.success ? 'Check-in berhasil di ${result.name}!' : res.message, res.success);
@@ -237,6 +242,7 @@ class _AbsenPageState extends State<AbsenPage> {
         fakeAppPackage: result.fakeAppPackage,
         fakeAppName: result.fakeAppName,
         clockOutImageId: selfieImage,
+        branchId: result.branchId,
       );
       if (mounted) {
         _showSnackBar(res.success ? 'Check-out berhasil di ${result.name}!' : res.message, res.success);

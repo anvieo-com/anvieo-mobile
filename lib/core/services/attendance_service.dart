@@ -39,7 +39,7 @@ class AttendanceService {
       }
       return apiResponse;
     } on DioException catch (e) {
-      return ApiResponse(success: false, code: e.response?.statusCode ?? 500, message: e.message ?? 'Error');
+      return ApiResponse.fromDioError(e);
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }
@@ -78,7 +78,7 @@ class AttendanceService {
       }
       return apiResponse;
     } on DioException catch (e) {
-      return ApiResponse(success: false, code: e.response?.statusCode ?? 500, message: e.message ?? 'Error');
+      return ApiResponse.fromDioError(e);
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }
@@ -174,6 +174,7 @@ class AttendanceService {
     String? fakeAppPackage,
     String? fakeAppName,
     String? clockInImageId,
+    String? branchId,
   }) async {
     try {
       // Detail perangkat & jaringan (device, OS, baterai, WiFi, IP, versi app).
@@ -191,11 +192,12 @@ class AttendanceService {
         'fake_app_package': ?fakeAppPackage,
         'fake_app_name': ?fakeAppName,
         if (clockInImageId != null && clockInImageId.isNotEmpty) 'clock_in_image_id': clockInImageId,
+        'branch_id': ?branchId,
       };
       final response = await _client.dio.post(AppConfig.attendanceClockIn, data: data);
       return ApiResponse.fromJson(response.data, null);
     } on DioException catch (e) {
-      return ApiResponse(success: false, code: e.response?.statusCode ?? 500, message: e.message ?? 'Error');
+      return ApiResponse.fromDioError(e);
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }
@@ -213,6 +215,7 @@ class AttendanceService {
     String? fakeAppPackage,
     String? fakeAppName,
     String? clockOutImageId,
+    String? branchId,
   }) async {
     try {
       // Detail perangkat & jaringan ikut dikirim ke API.
@@ -230,11 +233,12 @@ class AttendanceService {
         'fake_app_package': ?fakeAppPackage,
         'fake_app_name': ?fakeAppName,
         if (clockOutImageId != null && clockOutImageId.isNotEmpty) 'clock_out_image_id': clockOutImageId,
+        'branch_id': ?branchId,
       };
       final response = await _client.dio.post(AppConfig.attendanceClockOut, data: data);
       return ApiResponse.fromJson(response.data, null);
     } on DioException catch (e) {
-      return ApiResponse(success: false, code: e.response?.statusCode ?? 500, message: e.message ?? 'Error');
+      return ApiResponse.fromDioError(e);
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }
@@ -256,7 +260,7 @@ class AttendanceService {
       final response = await _client.dio.post(AppConfig.attendanceBreakStart, data: data);
       return ApiResponse.fromJson(response.data, null);
     } on DioException catch (e) {
-      return ApiResponse(success: false, code: e.response?.statusCode ?? 500, message: e.message ?? 'Error');
+      return ApiResponse.fromDioError(e);
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }
@@ -278,20 +282,20 @@ class AttendanceService {
       final response = await _client.dio.post(AppConfig.attendanceBreakEnd, data: data);
       return ApiResponse.fromJson(response.data, null);
     } on DioException catch (e) {
-      return ApiResponse(success: false, code: e.response?.statusCode ?? 500, message: e.message ?? 'Error');
+      return ApiResponse.fromDioError(e);
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }
   }
 
   /// Titik lokasi absensi (gudang/workshop) untuk halaman peta check-in.
-  /// Item: {id, name, type, address, lat, lng, timezone}.
+  /// Item: {id, name, type, address, lat, lng, radius, branch_id}.
   Future<ApiResponse> getAttendanceLocations() async {
     try {
       final response = await _client.dio.get(AppConfig.attendanceLocations);
       return ApiResponse.fromJson(response.data, null);
     } on DioException catch (e) {
-      return ApiResponse(success: false, code: e.response?.statusCode ?? 500, message: e.message ?? 'Error');
+      return ApiResponse.fromDioError(e);
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }
@@ -328,7 +332,7 @@ class AttendanceService {
       final response = await _client.dio.post(AppConfig.attendanceRequestLocation, data: data);
       return ApiResponse.fromJson(response.data, null);
     } on DioException catch (e) {
-      return ApiResponse(success: false, code: e.response?.statusCode ?? 500, message: e.message ?? 'Error');
+      return ApiResponse.fromDioError(e);
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }
