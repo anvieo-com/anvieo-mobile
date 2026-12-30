@@ -195,7 +195,7 @@ class _AttendanceRequestPageState extends State<AttendanceRequestPage> {
   Widget build(BuildContext context) {
     final selected = _selected;
     return Scaffold(
-      appBar: AppBar(title: const Text('Keterlambatan & Lupa Absen')),
+      appBar: AppBar(title: const Text('Telat & Lupa Absen')),
       body: SafeArea(
         child: RefreshIndicator(
           onRefresh: _sending ? () async {} : _reload,

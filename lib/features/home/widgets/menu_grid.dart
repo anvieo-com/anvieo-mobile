@@ -35,8 +35,8 @@ enum HomeMenu {
     destination: TitikAbsenPage(),
   ),
   attendanceCorrection(
-    label: 'Keterlambatan',
-    icon: MenuGlyph.clock,
+    label: 'Telat',
+    icon: MenuGlyph.late,
     category: MenuCategory.permission,
     destination: AttendanceRequestPage(),
   ),

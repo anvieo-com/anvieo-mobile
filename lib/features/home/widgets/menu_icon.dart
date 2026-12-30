@@ -4,7 +4,7 @@ import '../../../core/theme/app_colors.dart';
 
 enum MenuGlyph {
   attendance,
-  clock,
+  late,
   location,
   permission,
   trip,
@@ -49,12 +49,8 @@ class _MenuIconPainter extends CustomPainter {
     switch (glyph) {
       case MenuGlyph.attendance:
         _attendance(canvas);
-      case MenuGlyph.clock:
-        canvas.drawCircle(const Offset(24, 24), 17, _fill(const Color(0xFFFFDC9B)));
-        final hands = _stroke(_navy, 3);
-        canvas.drawCircle(const Offset(24, 24), 17, hands);
-        canvas.drawLine(const Offset(24, 24), const Offset(24, 14), hands);
-        canvas.drawLine(const Offset(24, 24), const Offset(31, 28), hands);
+      case MenuGlyph.late:
+        _late(canvas);
       case MenuGlyph.location:
         _location(canvas);
       case MenuGlyph.permission:
@@ -98,6 +94,28 @@ class _MenuIconPainter extends CustomPainter {
       ..cubicTo(27, 33, 29, 37, 34, 40);
     canvas.drawPath(centerRidge, _stroke(blue, 2.8));
     canvas.drawCircle(const Offset(40, 10), 2.3, _fill(blue));
+  }
+
+  void _late(Canvas canvas) {
+    const coral = Color(0xFFFF8A75);
+    const clock = Offset(22, 23);
+    canvas.drawCircle(clock, 17, _fill(_navy));
+    canvas.drawCircle(clock, 12, _fill(const Color(0xFFE6ECF8)));
+    final hands = Path()
+      ..moveTo(22, 15.5)
+      ..lineTo(22, 23)
+      ..lineTo(27, 26);
+    canvas.drawPath(hands, _stroke(_navy, 2.8));
+
+    const badge = Offset(36, 35);
+    canvas.drawCircle(badge, 9, _fill(AppColors.surface));
+    canvas.drawCircle(badge, 7.3, _fill(coral));
+    canvas.drawLine(
+      const Offset(36, 31.2),
+      const Offset(36, 35.4),
+      _stroke(_navy, 2),
+    );
+    canvas.drawCircle(const Offset(36, 38.6), 1.2, _fill(_navy));
   }
 
   void _location(Canvas canvas) {

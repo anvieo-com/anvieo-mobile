@@ -115,10 +115,10 @@ void main() {
       ),
     );
     expect(
-      tester.getCenter(find.text('Keterlambatan')).dx,
+      tester.getCenter(find.text('Telat')).dx,
       lessThan(tester.getCenter(find.text('Ijin')).dx),
     );
-    await tester.tap(find.text('Keterlambatan'));
+    await tester.tap(find.text('Telat'));
     await tester.pumpAndSettle();
     expect(find.text('Terlambat check-in'), findsOneWidget);
     expect(find.byType(TextFormField), findsOneWidget);
