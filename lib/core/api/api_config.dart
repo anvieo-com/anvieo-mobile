@@ -66,6 +66,7 @@ class AppConfig {
   static const String attendanceBreakStart = '$apiPrefix/attendance/break-start';
   static const String attendanceBreakEnd = '$apiPrefix/attendance/break-end';
   static const String attendanceRequestLocation = '$apiPrefix/attendance/request-location';
+  static const String attendanceCheckLocation = '$apiPrefix/attendance/request-location/check';
   static const String attendanceCorrectionOptions = '$apiPrefix/attendance/correction-options';
   static const String attendanceCorrectionRequests = '$apiPrefix/attendance/correction-requests';
 

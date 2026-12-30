@@ -1,3 +1,5 @@
+import 'package:dio/dio.dart';
+
 class ApiResponse<T> {
   final bool success;
   final int code;
@@ -20,6 +22,21 @@ class ApiResponse<T> {
       message: json['message'] ?? '',
       data: json['data'] != null && fromData != null ? fromData(json['data']) : json['data'],
       meta: json['meta'] is Map<String, dynamic> ? json['meta'] : null,
+    );
+  }
+
+  /// Permintaan gagal: pesan penolakan dari server, atau keterangan koneksi.
+  factory ApiResponse.fromDioError(DioException e) {
+    final body = e.response?.data;
+    final message = body is Map ? body['message']?.toString() ?? '' : '';
+    return ApiResponse(
+      success: false,
+      code: e.response?.statusCode ?? 500,
+      message: message.isNotEmpty
+          ? message
+          : e.response == null
+              ? 'Tidak dapat terhubung ke server. Periksa koneksi internet Anda.'
+              : 'Server menolak permintaan (kode ${e.response!.statusCode}).',
     );
   }
 }

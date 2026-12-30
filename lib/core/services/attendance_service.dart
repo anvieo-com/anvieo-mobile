@@ -399,6 +399,21 @@ class AttendanceService {
     }
   }
 
+  /// Cek titik sebelum formulir dibuka: 409 bila sudah ada titik absensi dalam 20 meter.
+  Future<ApiResponse> checkLocation({required double lat, required double lng}) async {
+    try {
+      final response = await _client.dio.post(
+        AppConfig.attendanceCheckLocation,
+        data: {'lat': lat, 'lng': lng},
+      );
+      return ApiResponse.fromJson(response.data, null);
+    } on DioException catch (e) {
+      return ApiResponse.fromDioError(e);
+    } catch (e) {
+      return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
+    }
+  }
+
   /// Ajukan titik lokasi absensi baru dari halaman peta Titik Absen.
   /// Backend auto-fill id_organisasi/id_wilayah/id_cabang/timezone dari
   /// employee bila parameter id tidak dikirim.
@@ -434,7 +449,7 @@ class AttendanceService {
       final response = await _client.dio.post(AppConfig.attendanceRequestLocation, data: data);
       return ApiResponse.fromJson(response.data, null);
     } on DioException catch (e) {
-      return ApiResponse(success: false, code: e.response?.statusCode ?? 500, message: e.message ?? 'Error');
+      return ApiResponse.fromDioError(e);
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }
