@@ -414,8 +414,7 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
                 ),
                 if (_isPermissionForm) ...[
                   const SizedBox(height: 16),
-                  _buildPhotoSection(),
-                  const SizedBox(height: 16),
+                  if (_needsEvidence) ...[_buildPhotoSection(), const SizedBox(height: 16)],
                   _buildLocationSection(),
                 ],
               ],
@@ -651,7 +650,7 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          _needsEvidence ? 'Foto Bukti' : 'Foto Bukti (opsional)',
+          'Foto Bukti (wajib)',
           style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: AppColors.textPrimary),
         ),
         const SizedBox(height: 6),
@@ -796,7 +795,8 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
     try {
       dynamic result;
 
-      final photoBase64 = _photoBytes != null ? base64Encode(_photoBytes!) : null;
+      // Foto untuk jenis yang dipilih sebelumnya tidak ikut terkirim.
+      final photoBase64 = _needsEvidence && _photoBytes != null ? base64Encode(_photoBytes!) : null;
       final lat = _position?.latitude;
       final lng = _position?.longitude;
       final notes = _notesController.text.trim().isNotEmpty ? _notesController.text.trim() : null;

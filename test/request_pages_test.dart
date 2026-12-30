@@ -217,6 +217,19 @@ void main() {
     await tester.tap(find.text('Pulang Awal'));
     await settle(tester);
     expect(find.text('15:00'), findsOneWidget);
+    expect(find.textContaining('Foto Bukti'), findsNothing);
+
+    // Isian foto hanya muncul untuk jenis yang mewajibkannya, dan hilang lagi.
+    await tester.tap(find.text('Pulang Awal'));
+    await settle(tester);
+    await tester.tap(find.text('Menikah'));
+    await settle(tester);
+    expect(find.text('Foto Bukti (wajib)'), findsOneWidget);
+    await tester.tap(find.text('Menikah'));
+    await settle(tester);
+    await tester.tap(find.text('Pulang Awal'));
+    await settle(tester);
+    expect(find.textContaining('Foto Bukti'), findsNothing);
 
     // Jenis dihapus dari master: halaman yang dibuka lagi tidak menampilkannya.
     types = [types.last];

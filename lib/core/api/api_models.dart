@@ -28,7 +28,9 @@ class ApiResponse<T> {
   /// Permintaan gagal: pesan penolakan dari server, atau keterangan koneksi.
   factory ApiResponse.fromDioError(DioException e) {
     final body = e.response?.data;
-    final message = body is Map ? body['message']?.toString() ?? '' : '';
+    // Penolakan sesi memakai `detail`, jawaban lain memakai `message`.
+    final reason = body is Map ? body['message'] ?? body['detail'] : null;
+    final message = reason is String ? reason : '';
     return ApiResponse(
       success: false,
       code: e.response?.statusCode ?? 500,
