@@ -9,7 +9,6 @@ import '../../core/services/attendance_service.dart';
 import '../../core/services/pengajuan_service.dart';
 import '../../core/services/announcement_service.dart';
 import '../../core/routes/app_routes.dart';
-import '../absen/pages/titik_absen_page.dart';
 import '../absen/pages/checkin_map_page.dart';
 import '../absen/pages/checkin_selfie_page.dart';
 import '../absen/models/attendance_shift_model.dart';
@@ -17,8 +16,8 @@ import '../absen/widgets/attendance_shift_card.dart';
 import '../inbox/inbox_page.dart';
 import '../pengajuan/ijin_list_page.dart';
 import '../pengajuan/cuti_list_page.dart';
-import '../dashboard/dashboard_page.dart';
 import 'all_menus_page.dart';
+import 'widgets/menu_grid.dart';
 
 enum ToastType { success, warning, danger }
 
@@ -36,10 +35,10 @@ class _HomePageState extends State<HomePage> with RouteAware {
   String _userUnitBisnis = 'ANVIEO Enterprise';
   Uint8List? _avatarBytes;
 
-  List<AttendanceShiftModel> _todayShifts = []; // shift yang tampil di kotak biru (hanya yang sudah absen)
+  List<AttendanceShiftModel> _todayShifts = []; // shift hari ini yang tampil di kotak biru
   bool _isShiftReady = false;
   bool _isDayOff = false;
-  bool _noAttendanceToday = false;
+  bool _shiftLoadFailed = false;
   final int _unreadNotificationCount = 2;
   List<Map<String, dynamic>> _permitsList = [];
   List<Map<String, dynamic>> _announcementsApiList = [];
@@ -92,10 +91,10 @@ class _HomePageState extends State<HomePage> with RouteAware {
       final rows = await AttendanceDatabase.getTodayAllShifts();
       final isDayOffMeta = await AttendanceDatabase.getMeta('is_day_off');
       if (!mounted) return;
-      _applyTodayShifts(rows, isDayOffMeta == 'true', source: 'SQLite');
+      _applyTodayShifts(rows, isDayOffMeta == 'true', source: 'SQLite', loadFailed: true);
     } catch (_) {
       if (!mounted) return;
-      _applyTodayShifts(<dynamic>[], false, source: 'SQLite(error)');
+      _applyTodayShifts(<dynamic>[], false, source: 'SQLite(error)', loadFailed: true);
     }
   }
 
@@ -130,43 +129,29 @@ class _HomePageState extends State<HomePage> with RouteAware {
     if (mounted) await _initShiftData();
   }
 
-  /// Terapkan daftar shift hari ini ke state dengan urutan prioritas:
-  ///  1. CEK ABSEN DULU — apakah tabel attendance hari ini ada record absen?
-  ///  2. Jika ADA absen  → baru tampilkan shift (kotak biru) beserta datanya.
-  ///  3. Jika TIDAK ada absen → kotak biru HILANG; kartu putih/grey yang
-  ///     tampil (walaupun shift tetap terjadwal), sesuai spesifikasi:
-  ///     "cek apakah di tabel attendance ada absen hari ini, jika ada baru cek shift".
-  void _applyTodayShifts(List<dynamic> shiftsToday, bool isDayOff, {required String source}) {
+  /// Terapkan daftar shift hari ini ke state. Shift yang terjadwal tetap tampil
+  /// walau belum ada absen, karena tombol Check-In ada di dalam kotaknya.
+  /// [loadFailed]: server tidak terjangkau, jadi daftar kosong bukan berarti
+  /// tidak ada jadwal.
+  void _applyTodayShifts(
+    List<dynamic> shiftsToday,
+    bool isDayOff, {
+    required String source,
+    bool loadFailed = false,
+  }) {
     if (!mounted) return;
     final models = shiftsToday
         .whereType<Map>()
         .map((s) => _mapDbRowToShiftModel(Map<dynamic, dynamic>.from(s)))
         .toList();
 
-    // 1. Cek dulu: apakah ada absen hari ini di tabel attendance?
-    final hasAttendanceToday = models.any(_hasAttendanceRecord);
-
     setState(() {
       _isDayOff = isDayOff;
-      // Kotak biru hanya diisi shift jika ada absen hari ini; jika belum ada
-      // absen sama sekali, kotak biru hilang (kartu putih yang tampil).
-      _todayShifts = isDayOff || !hasAttendanceToday ? <AttendanceShiftModel>[] : models;
-      _noAttendanceToday = !_isDayOff && _todayShifts.isEmpty;
+      _todayShifts = isDayOff ? <AttendanceShiftModel>[] : models;
+      _shiftLoadFailed = loadFailed && !isDayOff && models.isEmpty;
       _isShiftReady = true;
     });
-    debugPrint('[HOME] kotak biru dari $source: ${_todayShifts.length}/${models.length} shift '
-        '(ada absen=$hasAttendanceToday, is_day_off=$isDayOff)');
-  }
-
-  /// True jika shift ini punya record absensi nyata HARI INI di tabel
-  /// attendance: ada uuid attendance dari server (bukan placeholder
-  /// `sched-*` dari cache) atau minimal sudah clock-in/out.
-  bool _hasAttendanceRecord(AttendanceShiftModel shift) {
-    final id = shift.uuidAtt?.trim();
-    final hasRealId = id != null && id.isNotEmpty && !id.startsWith('sched-');
-    if (hasRealId) return true;
-    if (shift.isCheckedIn || shift.isCheckedOut) return true;
-    return false;
+    debugPrint('[HOME] kotak biru dari $source: ${_todayShifts.length} shift (is_day_off=$isDayOff)');
   }
 
   Future<void> _loadPermitsAndAnnouncements() async {
@@ -415,8 +400,9 @@ class _HomePageState extends State<HomePage> with RouteAware {
   }
 
   /// Check-In: buka halaman peta → user pilih titik gudang/workshop
-  /// dalam radius 30 m → absen dengan koordinat GPS asli.
+  /// dalam radius absensi → absen dengan koordinat GPS asli.
   Future<void> _handleCheckIn(AttendanceShiftModel shift) async {
+    final shiftId = int.tryParse(shift.idShift.toString());
     final result = await Navigator.push<CheckinLocationResult>(
       context,
       MaterialPageRoute(
@@ -431,6 +417,8 @@ class _HomePageState extends State<HomePage> with RouteAware {
         context,
         MaterialPageRoute(
           builder: (_) => CheckinSelfiePage(
+            isCheckOut: false,
+            shiftId: shiftId,
             shiftName: shift.shiftName,
             locationName: result.name,
             workHours: shift.displayWorkHours.isNotEmpty ? shift.displayWorkHours : shift.displayCheckInWindow,
@@ -448,7 +436,7 @@ class _HomePageState extends State<HomePage> with RouteAware {
       lng: result.userLng,
       address: result.name,
       gpsAccuracy: result.accuracyMeters,
-      shiftId: shift.idShift is int ? shift.idShift as int : int.tryParse(shift.idShift.toString()),
+      shiftId: shiftId,
       isFakeGps: result.isFakeGps,
       realLat: result.realLat,
       realLng: result.realLng,
@@ -500,8 +488,9 @@ class _HomePageState extends State<HomePage> with RouteAware {
   }
 
   /// Check-Out: buka halaman peta → user pilih titik gudang/workshop
-  /// dalam radius 30 m → foto selfie smile recognize → kirim data check-out.
+  /// dalam radius absensi → foto selfie smile recognize → kirim data check-out.
   Future<void> _handleCheckOut(AttendanceShiftModel shift) async {
+    final shiftId = int.tryParse(shift.idShift.toString());
     final result = await Navigator.push<CheckinLocationResult>(
       context,
       MaterialPageRoute(
@@ -516,6 +505,8 @@ class _HomePageState extends State<HomePage> with RouteAware {
         context,
         MaterialPageRoute(
           builder: (_) => CheckinSelfiePage(
+            isCheckOut: true,
+            shiftId: shiftId,
             shiftName: shift.shiftName,
             locationName: result.name,
             workHours: shift.displayWorkHours.isNotEmpty ? shift.displayWorkHours : shift.displayCheckInWindow,
@@ -533,7 +524,7 @@ class _HomePageState extends State<HomePage> with RouteAware {
       lng: result.userLng,
       address: result.name,
       gpsAccuracy: result.accuracyMeters,
-      shiftId: shift.idShift is int ? shift.idShift as int : int.tryParse(shift.idShift.toString()),
+      shiftId: shiftId,
       isFakeGps: result.isFakeGps,
       realLat: result.realLat,
       realLng: result.realLng,
@@ -781,7 +772,7 @@ class _HomePageState extends State<HomePage> with RouteAware {
     setState(() {
       _isShiftReady = false;
       _isDayOff = false;
-      _noAttendanceToday = false;
+      _shiftLoadFailed = false;
     });
     await Future.wait([
       _loadUserData(),
@@ -941,7 +932,7 @@ class _HomePageState extends State<HomePage> with RouteAware {
       shifts: _todayShifts,
       isReady: _isShiftReady,
       isDayOff: _isDayOff,
-      noAttendanceToday: _noAttendanceToday,
+      loadFailed: _shiftLoadFailed,
       userNik: _userNik,
       userLocation: _userLocation,
       userUnitBisnis: _userUnitBisnis,
@@ -955,103 +946,18 @@ class _HomePageState extends State<HomePage> with RouteAware {
 
   // ── Quick Menu ───────────────────────────────────────────────────
 
-  static const _quickMenus = [
-    {'icon': Icons.assignment_rounded, 'label': 'Ijin', 'bg': Color(0xFFDBEAFE)},
-    {'icon': Icons.card_travel_rounded, 'label': 'Dinas', 'bg': Color(0xFFE0E7FF)},
-    {'icon': Icons.event_busy_rounded, 'label': 'Cuti', 'bg': Color(0xFFFEF3C7)},
-    {'icon': Icons.place_rounded, 'label': 'Titik Absen', 'bg': Color(0xFFEDE9FE)},
-    {'icon': Icons.insights_rounded, 'label': 'My KPI', 'bg': Color(0xFFD1FAE5)},
-    {'icon': Icons.arrow_forward_rounded, 'label': 'Lainnya', 'bg': Color(0xFFF3F4F6)},
-  ];
-
   Widget _buildQuickMenu() {
-    final List<List<Map<String, dynamic>>> rows = [];
-    for (var i = 0; i < _quickMenus.length; i += 4) {
-      rows.add(_quickMenus.sublist(i, (i + 4 < _quickMenus.length) ? i + 4 : _quickMenus.length));
-    }
-
-    return Column(
-      children: [
-        for (var r = 0; r < rows.length; r++) ...[
-          if (r > 0) const SizedBox(height: 8),
-          Row(
-            children: [
-              for (var c = 0; c < 4; c++) ...[
-                if (c > 0) const SizedBox(width: 8),
-                if (c < rows[r].length)
-                  Expanded(child: _menuCard(rows[r][c]))
-                else
-                  const Expanded(child: SizedBox()),
-              ],
-            ],
-          ),
-        ],
+    return MenuGrid(
+      menus: const [
+        HomeMenu.attendanceCorrection,
+        HomeMenu.permission,
+        HomeMenu.businessTrip,
+        HomeMenu.leave,
+        HomeMenu.attendanceLocations,
+        HomeMenu.performance,
       ],
-    );
-  }
-
-  void _handleQuickMenuTap(String label) {
-    if (label == 'Ijin') {
-      Navigator.push(context, MaterialPageRoute(builder: (_) => const IjinListPage()));
-    } else if (label == 'Dinas') {
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => const IjinListPage(
-            title: 'Daftar Dinas',
-            permissionType: 'dinas',
-            excludeTypes: [],
-            formType: 'Dinas',
-          ),
-        ),
-      );
-    } else if (label == 'Cuti') {
-      Navigator.push(context, MaterialPageRoute(builder: (_) => const CutiListPage()));
-    } else if (label == 'Titik Absen') {
-      Navigator.push(context, MaterialPageRoute(builder: (_) => const TitikAbsenPage()));
-    } else if (label == 'My KPI') {
-      Navigator.push(context, MaterialPageRoute(builder: (_) => const DashboardPage()));
-    } else {
-      Navigator.push(context, MaterialPageRoute(builder: (_) => const AllMenusPage()));
-    }
-  }
-
-  Widget _menuCard(Map<String, dynamic> item) {
-    final label = item['label'] as String;
-    final isLainnya = label == 'Lainnya';
-    return GestureDetector(
-      onTap: () => _handleQuickMenuTap(label),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: AppColors.border.withValues(alpha: 0.6)),
-          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.03), blurRadius: 4, offset: const Offset(0, 1))],
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 34,
-              height: 34,
-              decoration: BoxDecoration(color: item['bg'] as Color, borderRadius: BorderRadius.circular(8)),
-              child: Icon(item['icon'] as IconData, color: isLainnya ? AppColors.textSecondary : AppColors.primary, size: 18),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 9,
-                fontWeight: FontWeight.w600,
-                color: isLainnya ? AppColors.textSecondary : AppColors.textPrimary,
-              ),
-            ),
-          ],
-        ),
+      onShowAll: () => Navigator.of(context).push<void>(
+        MaterialPageRoute(builder: (_) => const AllMenusPage()),
       ),
     );
   }

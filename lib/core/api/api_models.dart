@@ -3,12 +3,14 @@ class ApiResponse<T> {
   final int code;
   final String message;
   final T? data;
+  final Map<String, dynamic>? meta;
 
   ApiResponse({
     required this.success,
     required this.code,
     required this.message,
     this.data,
+    this.meta,
   });
 
   factory ApiResponse.fromJson(Map<String, dynamic> json, T Function(Map<String, dynamic>)? fromData) {
@@ -17,6 +19,7 @@ class ApiResponse<T> {
       code: json['code'] ?? 0,
       message: json['message'] ?? '',
       data: json['data'] != null && fromData != null ? fromData(json['data']) : json['data'],
+      meta: json['meta'] is Map<String, dynamic> ? json['meta'] : null,
     );
   }
 }
@@ -69,6 +72,7 @@ class RegisterRequest {
   final String activationToken;
   final String username;
   final String password;
+  final String? email;
   final DeviceInfoRequest deviceInfo;
   final String tenantSchema;
 
@@ -76,17 +80,22 @@ class RegisterRequest {
     required this.activationToken,
     required this.username,
     required this.password,
+    this.email,
     required this.deviceInfo,
     required this.tenantSchema,
   });
 
-  Map<String, dynamic> toJson() => {
-    'activation_token': activationToken,
-    'username': username,
-    'password': password,
-    'device_info': deviceInfo.toJson(),
-    'tenant_schema': tenantSchema,
-  };
+  Map<String, dynamic> toJson() {
+    final contactEmail = email?.trim() ?? '';
+    return {
+      'activation_token': activationToken,
+      'username': username,
+      'password': password,
+      if (contactEmail.isNotEmpty) 'email': contactEmail,
+      'device_info': deviceInfo.toJson(),
+      'tenant_schema': tenantSchema,
+    };
+  }
 }
 
 class DeviceInfoRequest {

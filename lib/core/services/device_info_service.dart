@@ -1,155 +1,187 @@
 import 'dart:io';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/services.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:network_info_plus/network_info_plus.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
-/// Mengumpulkan detail perangkat & jaringan untuk dikirim ke API absensi.
-///
-/// Sumber data sama dengan info sheet halaman login:
-/// - device_info_plus → brand/model/manufacturer/OS version/device id
-/// - MethodChannel `com.anvieo/device_info` (native) → baterai, WiFi
-///   SSID/BSSID/RSSI/link speed/frequency, tipe koneksi, carrier, bandwidth
-/// - network_info_plus → fallback SSID/IP
-/// - package_info_plus → versi aplikasi
 class DeviceInfoService {
-  static const MethodChannel _channel = MethodChannel('com.anvieo/device_info');
+  static const _channel = MethodChannel('com.anvieo/device_info');
+  static const _timeout = Duration(milliseconds: 900);
 
-  static Map<String, dynamic>? _cache;
-  static DateTime? _cachedAt;
-  static const Duration _cacheDuration = Duration(seconds: 60);
-
-  /// Kumpulkan detail perangkat & jaringan untuk payload absensi:
-  /// device_id, os, os_version, device (model), device_name, battery,
-  /// signal_strength (wifi rssi dBm), network_type, wifi_ssid, wifi_bssid,
-  /// ip_address, app_version. Hasil di-cache 60 detik agar pengambilan
-  /// info jaringan (native) tidak berulang tiap absen.
-  static Future<Map<String, dynamic>> collect({bool force = false}) async {
-    if (!force &&
-        _cache != null &&
-        _cachedAt != null &&
-        DateTime.now().difference(_cachedAt!) < _cacheDuration) {
-      return Map<String, dynamic>.from(_cache!);
+  static Future<T?> _read<T>(Future<T?> Function() read) async {
+    try {
+      return await read().timeout(_timeout);
+    } catch (_) {
+      return null;
     }
-
-    final info = <String, dynamic>{};
-
-    // ── Device + OS (device_info_plus) ──
-    final deviceInfoPlugin = DeviceInfoPlugin();
-    try {
-      if (Platform.isAndroid) {
-        final a = await deviceInfoPlugin.androidInfo;
-        info['device_id'] = a.id;
-        info['os'] = 'android';
-        info['os_version'] = 'Android ${a.version.release} (SDK ${a.version.sdkInt})';
-        info['device'] = a.model;
-        info['device_name'] = '${a.manufacturer} ${a.model}'.trim();
-      } else if (Platform.isIOS) {
-        final ios = await deviceInfoPlugin.iosInfo;
-        info['device_id'] = ios.identifierForVendor;
-        info['os'] = 'ios';
-        info['os_version'] = '${ios.systemName} ${ios.systemVersion}';
-        info['device'] = ios.utsname.machine;
-        info['device_name'] = ios.name;
-      } else {
-        info['os'] = Platform.operatingSystem;
-        info['os_version'] = Platform.operatingSystemVersion;
-      }
-    } catch (_) {}
-
-    // ── App version ──
-    try {
-      final pkg = await PackageInfo.fromPlatform();
-      info['app_version'] = '${pkg.version}+${pkg.buildNumber}';
-    } catch (_) {}
-
-    // ── Jaringan + baterai via native channel (akurat: SSID, BSSID,
-    //    RSSI, tipe jaringan seluler, dll.) ──
-    try {
-      final net = await _channel.invokeMethod<Map>('getNetworkInfo');
-      if (net != null) {
-        info['network_type'] = net['connection_type']?.toString();
-        if (net['network_type_name'] != null) {
-          info['network_type'] =
-              '${net['connection_type'] ?? ''} ${net['network_type_name'] ?? ''}'.trim();
-        }
-        if (net['carrier_name'] != null) info['carrier'] = net['carrier_name'];
-
-        final ssid = net['wifi_ssid']?.toString();
-        if (ssid != null && ssid.isNotEmpty && ssid != '<unknown ssid>') {
-          info['wifi_ssid'] = ssid.replaceAll('"', '');
-        }
-        info['wifi_bssid'] = net['wifi_bssid']?.toString();
-        info['wifi_link_speed'] = net['wifi_link_speed'];
-        info['wifi_frequency'] = net['wifi_frequency'];
-        info['signal_label'] = net['wifi_signal_label'];
-
-        final rssi = net['wifi_rssi'];
-        if (rssi is int) {
-          info['signal_strength'] = rssi;
-          info['signal_rssi'] = rssi.toString();
-        }
-
-        // Nama sinyal/koneksi aktif: SSID WiFi, atau operator seluler.
-        if (info['wifi_ssid'] != null) {
-          info['signal_name'] = info['wifi_ssid'];
-          info['signal_ssid'] = info['wifi_ssid'];
-        } else if (net['carrier_name'] != null) {
-          info['signal_name'] = net['carrier_name'];
-        } else {
-          info['signal_name'] = net['connection_type']?.toString();
-        }
-
-        final battery = net['battery_level'];
-        if (battery is int && battery >= 0 && battery <= 100) {
-          info['battery'] = battery;
-        }
-      }
-    } catch (_) {}
-
-    // IP address via network_info_plus.
-    try {
-      final ip = await NetworkInfo().getWifiIP();
-      if (ip != null && ip.isNotEmpty) info['ip_address'] = ip;
-    } catch (_) {}
-
-    // Battery fallback (jika native tidak mengirim pada getNetworkInfo).
-    if (info['battery'] == null) {
-      try {
-        final battery = await _channel.invokeMethod<int>('getBatteryLevel');
-        if (battery != null && battery >= 0 && battery <= 100) {
-          info['battery'] = battery;
-        }
-      } catch (_) {}
-    }
-
-    _cache = info;
-    _cachedAt = DateTime.now();
-    return Map<String, dynamic>.from(info);
   }
 
-  /// Payload khusus absensi: hanya field yang diterima schema API
-  /// (ClockInRequest / ClockOutRequest / BreakAttendanceRequest) — field
-  /// lain dibuang agar payload tetap bersih.
+  /// Ambil snapshot baru setiap check-in/out. Pembacaan opsional berjalan
+  /// paralel dan kegagalannya tidak menghentikan pengiriman absensi.
   static Future<Map<String, dynamic>> forAttendance() async {
-    final info = await collect();
+    final capturedAt = DateTime.now();
+    final deviceFuture = _read(_device);
+    final versionFuture = _read(PackageInfo.fromPlatform);
+    final powerFuture = _read(
+      () => _channel.invokeMapMethod<String, dynamic>('getPowerInfo'),
+    );
+    final networkFuture = _read(
+      () => _channel.invokeMapMethod<String, dynamic>('getNetworkInfo'),
+    );
+    final connectivityFuture = _read(() => Connectivity().checkConnectivity());
+    final locationFuture = _read(_locationSettings);
+
+    final net = await networkFuture ?? {};
+    final connectivity = await connectivityFuture;
+    final power = await powerFuture ?? {};
+    final device = await deviceFuture ?? {};
+    final pkg = await versionFuture;
+    final location = await locationFuture ?? {};
+    final connection =
+        _string(net['connection_type'], 50) ?? _connectionType(connectivity);
+    final isWifi = connection == 'WiFi';
+    final isMobile = connection == 'Mobile Data';
+    final wifiIp = isWifi ? await _read(() => NetworkInfo().getWifiIP()) : null;
+
+    final ssid = isWifi ? _string(net['wifi_ssid'], 255) : null;
+    final bssid = isWifi ? _string(net['wifi_bssid'], 64) : null;
+    final carrier = isMobile ? _string(net['carrier_name'], 100) : null;
+    final radio = isMobile ? _string(net['network_type_name'], 30) : null;
+    final wifiDbm = isWifi ? _int(net['wifi_rssi'], -126, -1) : null;
+    final cellularDbm = isMobile ? _int(net['cellular_dbm'], -160, -1) : null;
+    final dbm = wifiDbm ?? cellularDbm;
+    final signalLevel = _int(
+      net[isWifi ? 'wifi_signal_level' : 'cellular_signal_level'],
+      0,
+      4,
+    );
+    final battery = _int(
+      power['battery_level'] ?? net['battery_level'],
+      0,
+      100,
+    );
+
+    final diagnostics = <String, dynamic>{
+      'captured_at': capturedAt.toUtc().toIso8601String(),
+      'utc_offset_minutes': capturedAt.timeZoneOffset.inMinutes,
+      'physical_device': device.remove('physical_device'),
+      'battery_state': _string(power['battery_state'], 32),
+      'battery_temperature_celsius': power['battery_temperature_celsius'],
+      'power_save_mode': power['power_save_mode'],
+      'transports': connectivity?.map((item) => item.name).toList(),
+      'internet_validated': net['internet_validated'],
+      'captive_portal': net['captive_portal'],
+      'metered': net['metered'],
+      'downstream_kbps': _int(net['downstream_bandwidth'], 1, 2147483647),
+      'upstream_kbps': _int(net['upstream_bandwidth'], 1, 2147483647),
+      'wifi_link_speed_mbps': _int(net['wifi_link_speed'], 1, 2147483647),
+      'wifi_frequency_mhz': _int(net['wifi_frequency'], 1, 100000),
+      'cellular_operator': carrier,
+      'cellular_network_type': radio,
+      'signal_source': wifiDbm != null
+          ? 'wifi_rssi'
+          : cellularDbm != null
+          ? _string(net['cellular_signal_metric'], 32) ?? 'cellular_dbm'
+          : null,
+      'signal_level': signalLevel,
+      'signal_status': dbm != null || signalLevel != null
+          ? 'reported'
+          : Platform.isIOS
+          ? 'unsupported'
+          : 'unavailable',
+      ...location,
+    }..removeWhere((_, value) => value == null);
+
+    return <String, dynamic>{
+      ...device,
+      'os': Platform.operatingSystem,
+      'app_version': pkg == null
+          ? null
+          : _string('${pkg.version}+${pkg.buildNumber}', 32),
+      'battery': battery,
+      'signal_strength': dbm,
+      'wifi_ssid': ssid,
+      'wifi_bssid': bssid,
+      'network_type': _string([?connection, ?radio].join(' '), 50),
+      'ip_address': _string(wifiIp, 64),
+      'signal_name': _string(ssid ?? carrier ?? connection, 100),
+      'signal_ssid': ssid,
+      // Kolom kompatibilitas ini menyatakan RSSI Wi-Fi saja.
+      'signal_rssi': wifiDbm?.toString(),
+      'device_diagnostics': diagnostics,
+    }..removeWhere((_, value) => value == null);
+  }
+
+  static Future<Map<String, dynamic>> _device() async {
+    final plugin = DeviceInfoPlugin();
+    if (Platform.isAndroid) {
+      final android = await plugin.androidInfo;
+      return {
+        'device_id': _string(android.id, 255),
+        'device': _string(android.model, 100),
+        'device_name': _string('${android.manufacturer} ${android.model}', 100),
+        'os_version': _string(
+          'Android ${android.version.release} (SDK ${android.version.sdkInt})',
+          50,
+        ),
+        'physical_device': android.isPhysicalDevice,
+      };
+    }
+    if (Platform.isIOS) {
+      final ios = await plugin.iosInfo;
+      return {
+        'device_id': _string(ios.identifierForVendor, 255),
+        'device': _string(ios.utsname.machine, 100),
+        'device_name': _string(ios.model, 100),
+        'os_version': _string('${ios.systemName} ${ios.systemVersion}', 50),
+        'physical_device': ios.isPhysicalDevice,
+      };
+    }
+    return {};
+  }
+
+  static Future<Map<String, dynamic>> _locationSettings() async {
+    final enabled = await Geolocator.isLocationServiceEnabled();
+    final permission = await Geolocator.checkPermission();
+    final hasPermission =
+        permission == LocationPermission.always ||
+        permission == LocationPermission.whileInUse;
+    final precision = enabled && hasPermission
+        ? await _read(Geolocator.getLocationAccuracy)
+        : null;
     return {
-      if (info['device_id'] != null) 'device_id': info['device_id'],
-      if (info['os'] != null) 'os': info['os'],
-      if (info['os_version'] != null) 'os_version': info['os_version'],
-      if (info['device'] != null) 'device': info['device'],
-      if (info['device_name'] != null) 'device_name': info['device_name'],
-      if (info['battery'] is int) 'battery': info['battery'],
-      if (info['signal_strength'] is int) 'signal_strength': info['signal_strength'],
-      if (info['wifi_ssid'] != null) 'wifi_ssid': info['wifi_ssid'],
-      if (info['wifi_bssid'] != null) 'wifi_bssid': info['wifi_bssid'],
-      if (info['network_type'] != null) 'network_type': info['network_type'],
-      if (info['ip_address'] != null) 'ip_address': info['ip_address'],
-      if (info['app_version'] != null) 'app_version': info['app_version'],
-      if (info['signal_name'] != null) 'signal_name': info['signal_name'],
-      if (info['signal_ssid'] != null) 'signal_ssid': info['signal_ssid'],
-      if (info['signal_rssi'] != null) 'signal_rssi': info['signal_rssi'],
+      'location_enabled': enabled,
+      'location_permission': permission.name,
+      'location_precision': precision?.name,
     };
   }
+
+  static String? _connectionType(List<ConnectivityResult>? values) {
+    if (values == null || values.isEmpty) return null;
+    if (values.contains(ConnectivityResult.vpn)) return 'VPN';
+    if (values.contains(ConnectivityResult.wifi)) return 'WiFi';
+    if (values.contains(ConnectivityResult.mobile)) return 'Mobile Data';
+    if (values.contains(ConnectivityResult.ethernet)) return 'Ethernet';
+    return values.contains(ConnectivityResult.none)
+        ? 'Tidak Ada Koneksi'
+        : 'Lainnya';
+  }
+
+  static String? _string(Object? value, int maxLength) {
+    if (value is! String) return null;
+    final trimmed = value.replaceAll('\u0000', '').trim();
+    if (trimmed.isEmpty ||
+        trimmed == '<unknown ssid>' ||
+        trimmed == 'Memerlukan Izin' ||
+        trimmed == 'Tidak Diketahui') {
+      return null;
+    }
+    return String.fromCharCodes(trimmed.runes.take(maxLength));
+  }
+
+  static int? _int(Object? value, int min, int max) =>
+      value is int && value >= min && value <= max ? value : null;
 }

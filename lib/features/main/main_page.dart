@@ -33,7 +33,11 @@ class _MainPageState extends State<MainPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final args = ModalRoute.of(context)?.settings.arguments as Map<String, dynamic>?;
       if (args != null && args['fromLogin'] == true) {
-        _showLoginSuccessToast();
+        _showLoginSuccessToast(
+          args['activated'] == true
+              ? 'Akun Anda sudah aktif. Selamat datang!'
+              : 'Selamat datang kembali!',
+        );
       }
     });
   }
@@ -48,18 +52,18 @@ class _MainPageState extends State<MainPage> {
     if (mounted) setState(() {});
   }
 
-  void _showLoginSuccessToast() {
+  void _showLoginSuccessToast(String message) {
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: const Row(
+        content: Row(
           children: [
-            Icon(Icons.check_circle_rounded, color: Colors.white, size: 18),
-            SizedBox(width: 8),
+            const Icon(Icons.check_circle_rounded, color: Colors.white, size: 18),
+            const SizedBox(width: 8),
             Expanded(
               child: Text(
-                'Selamat datang kembali!',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.white),
+                message,
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.white),
               ),
             ),
           ],

@@ -1,0 +1,94 @@
+import 'dart:convert';
+
+import 'package:anvieo_mobile/core/api/api_client.dart';
+import 'package:anvieo_mobile/features/absen/pages/checkin_map_page.dart';
+import 'package:anvieo_mobile/features/absen/pages/titik_absen_page.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+class _Api implements HttpClientAdapter {
+  Map<String, Object?> answer = {};
+  var calls = 0;
+
+  @override
+  Future<ResponseBody> fetch(RequestOptions options, Stream<Uint8List>? _, Future<void>? _) async {
+    if (options.path.endsWith('/attendance/locations')) calls++;
+    return ResponseBody.fromString(jsonEncode(answer), 200, headers: {
+      Headers.contentTypeHeader: [Headers.jsonContentType],
+    });
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+Map<String, Object?> _points(List<Object> items) => {
+      'success': true,
+      'code': 200,
+      'message': 'ok',
+      'data': {'items': items, 'total': items.length},
+    };
+
+// Sekitar 1,1 km di utara titik tengah bawaan peta (GPS tidak ada di tes).
+const _branch = {'id': 'a', 'name': 'Agnia Guesthouse', 'type': 'cabang', 'lat': -6.9075, 'lng': 107.6191, 'radius': 20};
+const _approved = {'id': '7', 'name': 'Lobi', 'type': 'workshop', 'lat': -6.9180, 'lng': 107.6195, 'radius': 20};
+
+void main() {
+  late _Api api;
+
+  setUp(() {
+    FlutterSecureStorage.setMockInitialValues({});
+    ApiClient.instance.dio.httpClientAdapter = api = _Api();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      (_) async => '.dart_tool/test_tiles',
+    );
+  });
+
+  Future<void> open(WidgetTester tester) async {
+    await tester.pumpWidget(const MaterialApp(home: TitikAbsenPage()));
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+  }
+
+  testWidgets('titik cabang dan titik yang disetujui tampil sebagai marker', (tester) async {
+    api.answer = _points([_branch, _approved]);
+    await open(tester);
+
+    final markers = tester.widgetList<MarkerLayer>(find.byType(MarkerLayer)).expand((layer) => layer.markers);
+    final names = [for (final marker in markers) if (marker.child case final AttendancePointMarker point) point.name];
+    expect(names, ['Agnia Guesthouse', 'Lobi']);
+    expect(find.textContaining('Lobi • '), findsOneWidget);
+  });
+
+  testWidgets('titik yang jauh dibuka lewat kartu titik terdekat', (tester) async {
+    api.answer = _points([_branch]);
+    await open(tester);
+    expect(find.byType(AttendancePointMarker), findsNothing);
+
+    await tester.tap(find.text('Agnia Guesthouse • 1,1 km'));
+    await tester.pump();
+    expect(find.byType(AttendancePointMarker), findsOneWidget);
+  });
+
+  testWidgets('cabang tanpa titik dan kegagalan memuat dibedakan', (tester) async {
+    api.answer = {'success': false, 'code': 500, 'message': 'Gagal', 'data': null};
+    await open(tester);
+    expect(find.textContaining('gagal dimuat'), findsOneWidget);
+
+    api.answer = _points([]);
+    await tester.tap(find.textContaining('gagal dimuat'));
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(find.text('Cabang Anda belum punya titik absen.'), findsOneWidget);
+    expect(api.calls, 2);
+  });
+}

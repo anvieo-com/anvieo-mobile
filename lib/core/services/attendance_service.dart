@@ -1,7 +1,8 @@
 import 'dart:convert';
-import 'dart:developer' as developer;
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'package:geolocator/geolocator.dart';
 import '../api/api_client.dart';
 import '../api/api_config.dart';
 import '../api/api_models.dart';
@@ -10,6 +11,67 @@ import 'device_info_service.dart';
 
 class AttendanceService {
   final _client = ApiClient.instance;
+
+  Future<ApiResponse> getCorrectionOptions(String? day) =>
+      _correctionGet(AppConfig.attendanceCorrectionOptions, day == null ? null : {'attendance_date': day});
+
+  Future<ApiResponse> getCorrectionRequests() =>
+      _correctionGet(AppConfig.attendanceCorrectionRequests, null);
+
+  Future<ApiResponse> _correctionGet(String path, Map<String, dynamic>? query) async {
+    try {
+      final response = await _client.dio.get(path, queryParameters: query);
+      return ApiResponse.fromJson(response.data, null);
+    } on DioException catch (error) {
+      return _clockError(error);
+    }
+  }
+
+  Future<ApiResponse> submitCorrection({
+    required String kind,
+    required String date,
+    required int shiftId,
+    required String reason,
+    String? proposedTime,
+  }) async {
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        return ApiResponse(success: false, code: 400, message: 'Aktifkan GPS untuk mengirim pengajuan.');
+      }
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission != LocationPermission.always && permission != LocationPermission.whileInUse) {
+        return ApiResponse(success: false, code: 403, message: 'Izinkan akses lokasi untuk mengirim pengajuan.');
+      }
+      final position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 15),
+        ),
+      );
+      final device = await DeviceInfoService.forAttendance();
+      final response = await _client.dio.post(AppConfig.attendanceCorrectionRequests, data: {
+        ...device,
+        'kind': kind,
+        'attendance_date': date,
+        'shift_id': shiftId,
+        'reason': reason,
+        'proposed_local_time': ?proposedTime,
+        'lat': position.latitude,
+        'lng': position.longitude,
+        'gps_accuracy': position.accuracy,
+        'gps_captured_at': position.timestamp.toUtc().toIso8601String(),
+        'is_fake_gps': position.isMocked,
+      });
+      return ApiResponse.fromJson(response.data, null);
+    } on DioException catch (error) {
+      return _clockError(error);
+    } catch (_) {
+      return ApiResponse(success: false, code: 400, message: 'GPS belum tersedia. Periksa layanan lokasi, lalu coba lagi.');
+    }
+  }
 
   Future<ApiResponse> getTodayAttendance() async {
     try {
@@ -35,7 +97,9 @@ class AttendanceService {
             data['is_day_off'] == true,
             message: apiResponse.message,
           );
-        } catch (_) {}
+        } catch (e) {
+          _logCacheError('hari ini', e);
+        }
       }
       return apiResponse;
     } on DioException catch (e) {
@@ -45,34 +109,40 @@ class AttendanceService {
     }
   }
 
-  Future<ApiResponse> getAttendanceHistory(String startDate, String endDate) async {
+  Future<ApiResponse> getAttendanceHistory(
+    String startDate,
+    String endDate, {
+    bool includeFaceAnomalies = false,
+  }) async {
     try {
       final response = await _client.dio.get(
         AppConfig.attendanceHistory,
         queryParameters: {
           'start_date': startDate,
           'end_date': endDate,
+          if (includeFaceAnomalies) 'include_face_anomalies': true,
         },
       );
       final apiResponse = ApiResponse.fromJson(response.data, null);
       if (apiResponse.success && apiResponse.data != null) {
-        List<dynamic> rawList = [];
+        List<dynamic>? rawList;
         if (apiResponse.data is List) {
           rawList = apiResponse.data as List;
         } else if (apiResponse.data is Map<String, dynamic>) {
           final map = apiResponse.data as Map<String, dynamic>;
-          rawList = (map['items'] ?? map['records'] ?? map['data'] ?? map['attendance'] ?? []) as List;
+          rawList = (map['items'] ?? map['records'] ?? map['data'] ?? map['attendance']) as List?;
         }
 
-        if (rawList.isNotEmpty) {
+        // Daftar kosong tetap disimpan: bulan itu memang tidak punya absensi.
+        if (rawList != null) {
           try {
             final records = rawList
                 .whereType<Map>()
                 .map((item) => _historyItemToDbRow(Map<String, dynamic>.from(item)))
                 .toList();
-            await AttendanceDatabase.saveHistoryAttendance(records);
+            await AttendanceDatabase.saveHistoryAttendance(records, startDate: startDate, endDate: endDate);
           } catch (e) {
-            developer.log('saveHistoryAttendance error: $e', name: 'AttendanceService');
+            _logCacheError('riwayat', e);
           }
         }
       }
@@ -82,6 +152,12 @@ class AttendanceService {
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }
+  }
+
+  /// Gagal menyimpan cache tidak menggagalkan respons API, tetapi harus terlihat
+  /// di log. Rinciannya hanya saat debug: pesan SQLite memuat alamat absensi.
+  static void _logCacheError(String what, Object error) {
+    debugPrint('[ABSENSI] Gagal menyimpan absensi $what ke SQLite: ${kDebugMode ? error : error.runtimeType}');
   }
 
   /// Konversi item `shifts_today` dari API menjadi baris SQLite.
@@ -195,7 +271,7 @@ class AttendanceService {
       final response = await _client.dio.post(AppConfig.attendanceClockIn, data: data);
       return ApiResponse.fromJson(response.data, null);
     } on DioException catch (e) {
-      return ApiResponse(success: false, code: e.response?.statusCode ?? 500, message: e.message ?? 'Error');
+      return _clockError(e);
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }
@@ -234,10 +310,36 @@ class AttendanceService {
       final response = await _client.dio.post(AppConfig.attendanceClockOut, data: data);
       return ApiResponse.fromJson(response.data, null);
     } on DioException catch (e) {
-      return ApiResponse(success: false, code: e.response?.statusCode ?? 500, message: e.message ?? 'Error');
+      return _clockError(e);
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }
+  }
+
+  static ApiResponse _clockError(DioException error) {
+    final body = error.response?.data;
+    final serverMessage = body is Map ? (body['message'] ?? body['detail']) : null;
+    final details = body is Map ? body['errors'] : null;
+    final reference = details is Map ? details['attempt_id'] : null;
+    final fallback = switch (error.type) {
+      DioExceptionType.connectionTimeout ||
+      DioExceptionType.sendTimeout ||
+      DioExceptionType.receiveTimeout =>
+        'Waktu koneksi ke server habis. Periksa status absensi sebelum mencoba lagi.',
+      DioExceptionType.connectionError =>
+        'Koneksi ke server gagal. Periksa internet, lalu cek status absensi.',
+      _ => error.response?.statusCode == 422
+          ? 'Data absensi tidak dapat dibaca server. Buka ulang halaman absensi dan coba lagi.'
+          : 'Gagal mengirim absensi. Periksa status absensi sebelum mencoba lagi.',
+    };
+    final message = serverMessage is String && serverMessage.isNotEmpty
+        ? serverMessage
+        : fallback;
+    return ApiResponse(
+      success: false,
+      code: error.response?.statusCode ?? 500,
+      message: reference is String ? '$message\nReferensi: $reference' : message,
+    );
   }
 
   Future<ApiResponse> startBreak({
@@ -306,6 +408,8 @@ class AttendanceService {
     required String namaLokasi,
     required String pic,
     required String phone,
+    String? address,
+    double radius = AppConfig.defaultAttendanceRadius,
     String? keterangan,
     double? gpsAccuracy,
     dynamic idOrganisasi,
@@ -319,6 +423,8 @@ class AttendanceService {
         'nama_lokasi': namaLokasi,
         'pic': pic,
         'phone': phone,
+        'radius': radius,
+        if (address != null && address.isNotEmpty) 'address': address,
         if (keterangan != null && keterangan.isNotEmpty) 'keterangan': keterangan,
         'gps_accuracy': ?gpsAccuracy,
         'id_organisasi': ?idOrganisasi,

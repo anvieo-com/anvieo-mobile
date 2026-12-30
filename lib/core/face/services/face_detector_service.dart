@@ -1,6 +1,7 @@
+import 'dart:math';
 import 'dart:ui';
-import 'dart:typed_data';
 import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 
 class FaceDetectorService {
@@ -20,6 +21,21 @@ class FaceDetectorService {
     );
   }
 
+  /// Plugin kamera iOS mencerminkan frame kamera depan; di Android frame untuk
+  /// analisis apa adanya (hanya pratinjaunya yang dicerminkan).
+  static bool isFrameMirrored(CameraDescription camera) =>
+      defaultTargetPlatform == TargetPlatform.iOS &&
+      camera.lensDirection == CameraLensDirection.front;
+
+  /// Ukuran frame setelah ditegakkan, yaitu ruang koordinat kotak wajah.
+  /// Frame iOS sudah tegak; frame Android masih mengikuti posisi sensor.
+  static Size uprightFrameSize(Size frame, CameraDescription camera) =>
+      defaultTargetPlatform == TargetPlatform.android &&
+          camera.sensorOrientation % 180 != 0
+      ? frame.flipped
+      : frame;
+
+  /// Hanya wajah di dalam lingkaran pratinjau yang diterima, lihat [FaceCircle].
   Future<FaceDetectionResult?> processCameraImage(
     CameraImage image,
     CameraDescription camera,
@@ -37,13 +53,8 @@ class FaceDetectorService {
       final faces = await _detector!.processImage(inputImage);
       _isBusy = false;
 
-      if (faces.isEmpty) return FaceDetectionResult.noFace();
-      if (faces.length > 1) return FaceDetectionResult.multipleFaces();
-
-      final face = faces.first;
-      final imageSize = Size(image.width.toDouble(), image.height.toDouble());
-
-      return FaceDetectionResult.singleFace(face, imageSize: imageSize);
+      final frame = Size(image.width.toDouble(), image.height.toDouble());
+      return FaceCircle(uprightFrameSize(frame, camera)).select(faces);
     } catch (e) {
       _isBusy = false;
       return null;
@@ -109,125 +120,99 @@ class FaceDetectorService {
   }
 }
 
-/// Validasi apakah wajah berada di dalam lingkaran frame
-class FacePositionValidator {
-  /// Cek apakah bounding box wajah sepenuhnya berada di dalam lingkaran
-  /// [faceBox] = bounding box wajah dari ML Kit (dalam koordinat image)
-  /// [circleCenter] = pusat lingkaran frame (dalam koordinat widget)
-  /// [circleRadius] = radius lingkaran frame
-  /// [imageSize] = ukuran gambar dari kamera
-  /// [widgetSize] = ukuran widget camera preview
-  static FaceInCircleResult validateInCircle({
-    required Rect faceBox,
-    required Offset circleCenter,
-    required double circleRadius,
-    required Size imageSize,
-    required Size widgetSize,
-  }) {
-    // Scale face box dari koordinat image ke koordinat widget
-    final scaleX = widgetSize.width / imageSize.width;
-    final scaleY = widgetSize.height / imageSize.height;
+/// Lingkaran pratinjau dalam koordinat frame kamera. Pratinjau mengisi lingkaran
+/// dengan `BoxFit.cover`, jadi yang terlihat adalah lingkaran di tengah frame
+/// dengan garis tengah selebar sisi pendeknya.
+class FaceCircle {
+  final Offset center;
+  final double radius;
 
-    final scaledFace = Rect.fromLTRB(
-      faceBox.left * scaleX,
-      faceBox.top * scaleY,
-      faceBox.right * scaleX,
-      faceBox.bottom * scaleY,
-    );
+  FaceCircle(Size uprightFrame)
+    : center = uprightFrame.center(Offset.zero),
+      radius = uprightFrame.shortestSide / 2;
 
-    // Tambahkan margin agar wajah tidak terlalu mepet ke tepi lingkaran
-    final margin = circleRadius * 0.08;
-    final effectiveRadius = circleRadius - margin;
+  static const outsideHint = 'Posisikan wajah di dalam lingkaran';
+  static const tooSmallHint = 'Dekatkan wajah ke kamera';
+  static const tooLargeHint = 'Jauhkan wajah sedikit dari kamera';
 
-    // Cek 4 corner dari bounding box wajah
-    final corners = [
-      scaledFace.topLeft,
-      scaledFace.topRight,
-      scaledFace.bottomLeft,
-      scaledFace.bottomRight,
+  /// Ukuran kotak wajah terkecil terhadap garis tengah lingkaran. Kotaknya hanya
+  /// dahi sampai dagu, jadi seluruh kepala terlihat lebih besar dari ini.
+  static const _minFaceSize = 0.55;
+
+  FaceDetectionResult select(List<Face> faces) {
+    final inside = [
+      for (final face in faces)
+        if ((face.boundingBox.center - center).distance < radius) face,
     ];
-
-    for (final corner in corners) {
-      final distance = (corner - circleCenter).distance;
-      if (distance > effectiveRadius) {
-        return FaceInCircleResult(
-          isInside: false,
-          reason: _getOutOfCircleReason(corner, circleCenter, scaledFace),
-          faceRect: scaledFace,
-        );
-      }
+    if (inside.isEmpty) {
+      return faces.isEmpty
+          ? FaceDetectionResult.noFace()
+          : FaceDetectionResult.singleFace(
+              faces.first,
+              positionHint: outsideHint,
+            );
     }
-
-    // Cek apakah wajah terlalu kecil (jauh dari kamera)
-    final faceSize = scaledFace.shortestSide;
-    final minFaceSize = circleRadius * 0.35;
-    if (faceSize < minFaceSize) {
-      return FaceInCircleResult(
-        isInside: false,
-        reason: 'Wajah terlalu kecil, dekatkan ke kamera',
-        faceRect: scaledFace,
-      );
-    }
-
-    // Cek apakah wajah terlalu besar (terlalu dekat)
-    final maxFaceSize = circleRadius * 1.6;
-    if (faceSize > maxFaceSize) {
-      return FaceInCircleResult(
-        isInside: false,
-        reason: 'Wajah terlalu besar, jauhkan dari kamera',
-        faceRect: scaledFace,
-      );
-    }
-
-    return FaceInCircleResult(
-      isInside: true,
-      faceRect: scaledFace,
+    if (inside.length > 1) return FaceDetectionResult.multipleFaces();
+    final face = inside.single;
+    return FaceDetectionResult.singleFace(
+      face,
+      positionHint: _positionHint(face.boundingBox),
     );
   }
 
-  static String _getOutOfCircleReason(Offset corner, Offset center, Rect faceRect) {
-    final dx = corner.dx - center.dx;
-    final dy = corner.dy - center.dy;
-
-    if (dy.abs() > dx.abs()) {
-      return dy > 0
-          ? 'Wajah terlalu ke bawah, angkat sedikit'
-          : 'Wajah terlalu ke atas, turunkan sedikit';
-    } else {
-      return dx > 0
-          ? 'Wajah terlalu ke kanan, geser ke kiri'
-          : 'Wajah terlalu ke kiri, geser ke kanan';
-    }
+  /// Null = seluruh wajah ada di dalam lingkaran dengan ukuran yang cukup.
+  String? _positionHint(Rect box) {
+    if (box.longestSide < radius * 2 * _minFaceSize) return tooSmallHint;
+    if (_contains(box)) return null;
+    // Wajah sebesar ini tetap keluar lingkaran walau digeser ke tengah.
+    final centered = Rect.fromCenter(
+      center: center,
+      width: box.width,
+      height: box.height,
+    );
+    return _contains(centered) ? outsideHint : tooLargeHint;
   }
-}
 
-class FaceInCircleResult {
-  final bool isInside;
-  final String? reason;
-  final Rect? faceRect;
-
-  const FaceInCircleResult({
-    required this.isInside,
-    this.reason,
-    this.faceRect,
-  });
+  /// Wajah dianggap oval di dalam kotaknya: sudut kotak bukan bagian wajah.
+  bool _contains(Rect box) {
+    for (var i = 0; i < 16; i++) {
+      final angle = i * pi / 8;
+      final edge =
+          box.center +
+          Offset(cos(angle) * box.width / 2, sin(angle) * box.height / 2);
+      if ((edge - center).distance > radius) return false;
+    }
+    return true;
+  }
 }
 
 class FaceDetectionResult {
   final FaceDetectionStatus status;
   final Face? face;
-  final Size? imageSize;
 
-  FaceDetectionResult._(this.status, this.face, this.imageSize);
+  /// Petunjuk bila posisi wajah terhadap lingkaran belum pas; null = pas.
+  final String? positionHint;
+
+  FaceDetectionResult._(
+    this.status, [
+    this.face,
+    this.positionHint,
+  ]);
 
   factory FaceDetectionResult.noFace() =>
-      FaceDetectionResult._(FaceDetectionStatus.noFace, null, null);
+      FaceDetectionResult._(FaceDetectionStatus.noFace);
 
   factory FaceDetectionResult.multipleFaces() =>
-      FaceDetectionResult._(FaceDetectionStatus.multipleFaces, null, null);
+      FaceDetectionResult._(FaceDetectionStatus.multipleFaces);
 
-  factory FaceDetectionResult.singleFace(Face face, {Size? imageSize}) =>
-      FaceDetectionResult._(FaceDetectionStatus.detected, face, imageSize);
+  factory FaceDetectionResult.singleFace(
+    Face face, {
+    String? positionHint,
+  }) => FaceDetectionResult._(
+    FaceDetectionStatus.detected,
+    face,
+    positionHint,
+  );
 }
 
 enum FaceDetectionStatus { noFace, multipleFaces, detected }

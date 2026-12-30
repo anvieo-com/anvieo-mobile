@@ -66,6 +66,12 @@ class AppConfig {
   static const String attendanceBreakStart = '$apiPrefix/attendance/break-start';
   static const String attendanceBreakEnd = '$apiPrefix/attendance/break-end';
   static const String attendanceRequestLocation = '$apiPrefix/attendance/request-location';
+  static const String attendanceCorrectionOptions = '$apiPrefix/attendance/correction-options';
+  static const String attendanceCorrectionRequests = '$apiPrefix/attendance/correction-requests';
+
+  /// Radius absensi bawaan (meter): diusulkan saat mengajukan titik baru, dan
+  /// dipakai bila server tidak menyebut radius sebuah titik.
+  static const double defaultAttendanceRadius = 20;
 
   // ──────────────────────────────────────────────
   // PENGAJUAN ENDPOINTS (Ijin & Cuti)

@@ -5,6 +5,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
+import '../../../core/api/api_config.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/services/attendance_service.dart';
 
@@ -54,7 +55,7 @@ class AbsenLocation {
     this.radius = defaultRadius,
   });
 
-  static const double defaultRadius = 30;
+  static const double defaultRadius = AppConfig.defaultAttendanceRadius;
 
   factory AbsenLocation.fromJson(Map<String, dynamic> json) => AbsenLocation(
         id: json['id']?.toString() ?? '',
@@ -212,6 +213,10 @@ class _CheckinMapPageState extends State<CheckinMapPage> {
     if (!mounted) return;
     setState(() {
       _userPosition = pos;
+      final selected = _selectedLocation;
+      if (selected != null && !_inRadius.any((item) => item.key.id == selected.id)) {
+        _selectedLocation = null;
+      }
       _locationError = null;
       _center = LatLng(pos.latitude, pos.longitude);
     });
@@ -275,7 +280,10 @@ class _CheckinMapPageState extends State<CheckinMapPage> {
   void _continueToSelfie() {
     final loc = _selectedLocation;
     final pos = _userPosition;
-    if (loc == null || pos == null) return;
+    if (loc == null || pos == null ||
+        !_inRadius.any((item) => item.key.id == loc.id)) {
+      return;
+    }
     Navigator.pop(
       context,
       CheckinLocationResult(
@@ -347,10 +355,10 @@ class _CheckinMapPageState extends State<CheckinMapPage> {
                       width: 150,
                       height: 58,
                       alignment: Alignment.topCenter,
-                      child: _LocationMarkerLabel(
+                      child: AttendancePointMarker(
                         name: loc.name,
                         type: loc.type,
-                        inRadius: _userPosition != null &&
+                        highlighted: _userPosition != null &&
                             _distance.distance(
                                   LatLng(_userPosition!.latitude, _userPosition!.longitude),
                                   LatLng(loc.lat, loc.lng),
@@ -784,21 +792,23 @@ class _CheckinMapPageState extends State<CheckinMapPage> {
 
 // ── Widget kecil ─────────────────────────────────────────────────────
 
-/// Marker titik absensi: label nama + pin. Biru = dalam radius.
-class _LocationMarkerLabel extends StatelessWidget {
+/// Marker titik absensi: label nama + pin. Biru = disorot (mis. dalam radius).
+/// Dipakai juga di peta pengajuan titik absen.
+class AttendancePointMarker extends StatelessWidget {
   final String name;
   final String type;
-  final bool inRadius;
+  final bool highlighted;
 
-  const _LocationMarkerLabel({
+  const AttendancePointMarker({
+    super.key,
     required this.name,
     required this.type,
-    required this.inRadius,
+    required this.highlighted,
   });
 
   @override
   Widget build(BuildContext context) {
-    final accent = inRadius ? const Color(0xFF2563EB) : AppColors.textSecondary;
+    final accent = highlighted ? const Color(0xFF2563EB) : AppColors.textSecondary;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -807,7 +817,7 @@ class _LocationMarkerLabel extends StatelessWidget {
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: inRadius ? const Color(0xFF2563EB) : AppColors.border, width: 1),
+            border: Border.all(color: highlighted ? const Color(0xFF2563EB) : AppColors.border, width: 1),
             boxShadow: [
               BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 4, offset: const Offset(0, 1)),
             ],
@@ -816,7 +826,11 @@ class _LocationMarkerLabel extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
-                type.toLowerCase().contains('workshop') ? Icons.engineering_rounded : Icons.warehouse_rounded,
+                switch (type.toLowerCase()) {
+                  'cabang' => Icons.apartment_rounded,
+                  'workshop' => Icons.engineering_rounded,
+                  _ => Icons.warehouse_rounded,
+                },
                 size: 11,
                 color: accent,
               ),
@@ -829,7 +843,7 @@ class _LocationMarkerLabel extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 9,
                     fontWeight: FontWeight.w800,
-                    color: inRadius ? AppColors.textPrimary : AppColors.textSecondary,
+                    color: highlighted ? AppColors.textPrimary : AppColors.textSecondary,
                   ),
                 ),
               ),
@@ -837,7 +851,7 @@ class _LocationMarkerLabel extends StatelessWidget {
           ),
         ),
         Icon(
-          inRadius ? Icons.location_on_rounded : Icons.location_on_outlined,
+          highlighted ? Icons.location_on_rounded : Icons.location_on_outlined,
           size: 28,
           color: accent,
         ),
