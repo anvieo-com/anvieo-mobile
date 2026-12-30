@@ -153,6 +153,9 @@ class LoginResponseData {
   final bool isRegistered;
   final bool faceRegistered;
   final bool deviceBound;
+
+  /// Password baru direset HR: server menolak semua permintaan sampai diganti.
+  final bool mustChangePassword;
   final String? avatar;
   final Map<String, dynamic>? unitBisnis;
   final Map<String, dynamic>? wilayah;
@@ -171,6 +174,7 @@ class LoginResponseData {
     required this.isRegistered,
     required this.faceRegistered,
     required this.deviceBound,
+    this.mustChangePassword = false,
     this.avatar,
     this.unitBisnis,
     this.wilayah,
@@ -193,6 +197,7 @@ class LoginResponseData {
       isRegistered: json['is_registered'] == true || json['is_registered'] == 1,
       faceRegistered: json['face_registered'] == true || json['face_registered'] == 1,
       deviceBound: json['device_bound'] == true || json['device_bound'] == 1,
+      mustChangePassword: json['must_change_password'] == true,
       avatar: json['avatar']?.toString(),
       unitBisnis: json['unit_bisnis'] is Map<String, dynamic> ? json['unit_bisnis'] : null,
       wilayah: json['wilayah'] is Map<String, dynamic> ? json['wilayah'] : null,

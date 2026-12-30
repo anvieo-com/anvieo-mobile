@@ -82,8 +82,9 @@ class ApiClient {
 
     // Request refresh-token tidak memakai Bearer access token (yang lama
     // justru expired) — cegah header basi ikut terkirim.
+    // Request yang membawa token sendiri (ganti password sementara) dibiarkan.
     final isRefreshCall = options.extra[_extraAuthRefresh] == true;
-    if (!isRefreshCall) {
+    if (!isRefreshCall && !options.headers.containsKey('Authorization')) {
       final token = await _storage.read(key: AppConfig.keyAccessToken);
       if (token != null && token.isNotEmpty) {
         options.headers['Authorization'] = 'Bearer $token';
