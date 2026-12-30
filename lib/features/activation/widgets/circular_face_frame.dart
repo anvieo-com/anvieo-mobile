@@ -1,5 +1,5 @@
 import 'dart:math';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 enum FrameState {
   scanning,
@@ -13,11 +13,15 @@ class CircularFaceFrame extends StatefulWidget {
   final FrameState frameState;
   final double holdProgress;
 
+  /// Gelapkan area di luar lingkaran.
+  final bool dimSurroundings;
+
   const CircularFaceFrame({
     super.key,
     this.cameraPreview,
     this.frameState = FrameState.scanning,
     this.holdProgress = 0.0,
+    this.dimSurroundings = true,
   });
 
   @override
@@ -60,7 +64,10 @@ class _CircularFaceFrameState extends State<CircularFaceFrame>
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final frameSize = constraints.maxWidth * 0.72;
+        final frameSize = max(
+          0.0,
+          min(constraints.maxWidth * 0.72, constraints.maxHeight - 16),
+        );
 
         return SizedBox(
           width: constraints.maxWidth,
@@ -78,7 +85,8 @@ class _CircularFaceFrameState extends State<CircularFaceFrame>
                 )
               else
                 _buildPlaceholder(frameSize),
-              _buildVignetteOverlay(constraints, frameSize),
+              if (widget.dimSurroundings)
+                _buildVignetteOverlay(constraints, frameSize),
               _buildCircleBorder(frameSize),
             ],
           ),
@@ -116,7 +124,7 @@ class _CircularFaceFrameState extends State<CircularFaceFrame>
           size: Size(constraints.maxWidth, constraints.maxHeight),
           painter: _VignettePainter(
             holeRadius: frameSize / 2,
-            overlayColor: Colors.black.withOpacity(0.7),
+            overlayColor: Colors.black.withValues(alpha: 0.7),
           ),
         );
       },
@@ -196,7 +204,7 @@ class _CircleBorderPainter extends CustomPainter {
         center,
         radius,
         Paint()
-          ..color = borderColor.withOpacity(0.3)
+          ..color = borderColor.withValues(alpha: 0.3)
           ..style = PaintingStyle.stroke
           ..strokeWidth = glowRadius * 2
           ..maskFilter = MaskFilter.blur(BlurStyle.normal, glowRadius),
@@ -207,7 +215,7 @@ class _CircleBorderPainter extends CustomPainter {
       center,
       radius,
       Paint()
-        ..color = Colors.white.withOpacity(0.15)
+        ..color = Colors.white.withValues(alpha: 0.15)
         ..style = PaintingStyle.stroke
         ..strokeWidth = borderWidth,
     );

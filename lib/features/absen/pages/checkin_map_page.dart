@@ -1,10 +1,11 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
+import '../../../core/api/api_config.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/services/attendance_service.dart';
 
@@ -32,7 +33,7 @@ class CheckinLocationResult {
   });
 }
 
-/// Satu titik lokasi absensi (gudang/workshop) dari /attendance/locations.
+/// Satu titik lokasi absensi (cabang/gudang) dari /attendance/locations.
 class AbsenLocation {
   final String id;
   final String name;
@@ -41,6 +42,9 @@ class AbsenLocation {
   final double lat;
   final double lng;
 
+  /// Radius absensi titik ini (meter), ditentukan server.
+  final double radius;
+
   const AbsenLocation({
     required this.id,
     required this.name,
@@ -48,7 +52,10 @@ class AbsenLocation {
     required this.lat,
     required this.lng,
     this.address,
+    this.radius = defaultRadius,
   });
+
+  static const double defaultRadius = AppConfig.defaultAttendanceRadius;
 
   factory AbsenLocation.fromJson(Map<String, dynamic> json) => AbsenLocation(
         id: json['id']?.toString() ?? '',
@@ -57,13 +64,14 @@ class AbsenLocation {
         address: json['address']?.toString(),
         lat: (json['lat'] as num).toDouble(),
         lng: (json['lng'] as num).toDouble(),
+        radius: (json['radius'] as num?)?.toDouble() ?? defaultRadius,
       );
 }
 
 /// Halaman peta pilih lokasi absen:
 /// - Peta OSM + marker titik gudang/workshop dari API
 /// - Posisi kita (GPS + WiFi + BTS fused, fallback coarse, live stream)
-/// - Lingkaran radius 30 m di sekitar posisi kita
+/// - Lingkaran radius absensi di sekitar tiap titik
 /// - Titik dalam radius muncul di daftar bawah, user memilih lokasinya
 class CheckinMapPage extends StatefulWidget {
   final String shiftName;
@@ -79,9 +87,6 @@ class _CheckinMapPageState extends State<CheckinMapPage> {
   StreamSubscription<Position>? _positionStream;
   static const _distance = Distance();
 
-  /// Radius absensi (meter) — titik dalam lingkaran ini muncul di daftar.
-  static const double _radiusMeters = 30;
-
   static const _defaultCenter = LatLng(-6.9175, 107.6191); // Fallback Bandung
   static const double _initialZoom = 16.5;
 
@@ -95,7 +100,7 @@ class _CheckinMapPageState extends State<CheckinMapPage> {
   String? _locationsError;
   AbsenLocation? _selectedLocation;
 
-  /// Titik absensi dalam radius 30 m dari posisi user + jaraknya (m),
+  /// Titik absensi yang radiusnya mencakup posisi user + jaraknya (m),
   /// terurut dari yang terdekat.
   List<MapEntry<AbsenLocation, double>> get _inRadius {
     final pos = _userPosition;
@@ -106,7 +111,7 @@ class _CheckinMapPageState extends State<CheckinMapPage> {
         LatLng(pos.latitude, pos.longitude),
         LatLng(loc.lat, loc.lng),
       );
-      if (d <= _radiusMeters) result.add(MapEntry(loc, d));
+      if (d <= loc.radius) result.add(MapEntry(loc, d));
     }
     result.sort((a, b) => a.value.compareTo(b.value));
     return result;
@@ -208,6 +213,10 @@ class _CheckinMapPageState extends State<CheckinMapPage> {
     if (!mounted) return;
     setState(() {
       _userPosition = pos;
+      final selected = _selectedLocation;
+      if (selected != null && !_inRadius.any((item) => item.key.id == selected.id)) {
+        _selectedLocation = null;
+      }
       _locationError = null;
       _center = LatLng(pos.latitude, pos.longitude);
     });
@@ -271,7 +280,10 @@ class _CheckinMapPageState extends State<CheckinMapPage> {
   void _continueToSelfie() {
     final loc = _selectedLocation;
     final pos = _userPosition;
-    if (loc == null || pos == null) return;
+    if (loc == null || pos == null ||
+        !_inRadius.any((item) => item.key.id == loc.id)) {
+      return;
+    }
     Navigator.pop(
       context,
       CheckinLocationResult(
@@ -320,19 +332,18 @@ class _CheckinMapPageState extends State<CheckinMapPage> {
                     ),
                   ],
                 ),
-              // Lingkaran radius absensi 30 m di sekitar posisi kita
+              // Lingkaran radius absensi di sekitar tiap titik
               CircleLayer(
                 circles: [
-                  CircleMarker(
-                    point: _userPosition == null
-                        ? _defaultCenter
-                        : LatLng(_userPosition!.latitude, _userPosition!.longitude),
-                    radius: _radiusMeters,
-                    useRadiusInMeter: true,
-                    color: const Color(0xFF2563EB).withValues(alpha: 0.10),
-                    borderColor: const Color(0xFF2563EB).withValues(alpha: 0.55),
-                    borderStrokeWidth: 2,
-                  ),
+                  for (final loc in _locations)
+                    CircleMarker(
+                      point: LatLng(loc.lat, loc.lng),
+                      radius: loc.radius,
+                      useRadiusInMeter: true,
+                      color: const Color(0xFF2563EB).withValues(alpha: 0.10),
+                      borderColor: const Color(0xFF2563EB).withValues(alpha: 0.55),
+                      borderStrokeWidth: 2,
+                    ),
                 ],
               ),
               // Marker titik absensi (gudang/workshop)
@@ -344,15 +355,15 @@ class _CheckinMapPageState extends State<CheckinMapPage> {
                       width: 150,
                       height: 58,
                       alignment: Alignment.topCenter,
-                      child: _LocationMarkerLabel(
+                      child: AttendancePointMarker(
                         name: loc.name,
                         type: loc.type,
-                        inRadius: _userPosition != null &&
+                        highlighted: _userPosition != null &&
                             _distance.distance(
                                   LatLng(_userPosition!.latitude, _userPosition!.longitude),
                                   LatLng(loc.lat, loc.lng),
                                 ) <=
-                                _radiusMeters,
+                                loc.radius,
                       ),
                     ),
                 ],
@@ -369,8 +380,12 @@ class _CheckinMapPageState extends State<CheckinMapPage> {
                     ),
                   ],
                 ),
-              const RichAttributionWidget(
-                attributions: [TextSourceAttribution('© OpenStreetMap contributors')],
+              SafeArea(
+                child: ExpandableAttributionLayer(
+                  customButtonTooltipTextBuilder: (isExpanded) =>
+                      isExpanded ? 'Sembunyikan atribusi' : 'Tampilkan atribusi',
+                  expandedBuilder: (_) => const Text('© OpenStreetMap contributors'),
+                ),
               ),
             ],
           ),
@@ -383,7 +398,7 @@ class _CheckinMapPageState extends State<CheckinMapPage> {
             ),
           ),
 
-          // Panel bawah: daftar titik dalam radius 30 m
+          // Panel bawah: daftar titik dalam radius
           Align(
             alignment: Alignment.bottomCenter,
             child: _bottomPanel(),
@@ -495,7 +510,7 @@ class _CheckinMapPageState extends State<CheckinMapPage> {
   }
 
   // ──────────────────────────────────────────────
-  // BOTTOM PANEL — daftar titik dalam radius 30 m
+  // BOTTOM PANEL — daftar titik dalam radius
   // ──────────────────────────────────────────────
 
   Widget _bottomPanel() {
@@ -558,8 +573,8 @@ class _CheckinMapPageState extends State<CheckinMapPage> {
                   const SizedBox(height: 2),
                   Text(
                     inRadius.isNotEmpty
-                        ? '${inRadius.length} titik dalam radius ${_radiusMeters.toStringAsFixed(0)} m — pilih satu'
-                        : 'Tidak ada titik absen dalam radius ${_radiusMeters.toStringAsFixed(0)} m dari posisi Anda',
+                        ? '${inRadius.length} titik dalam radius — pilih satu'
+                        : 'Posisi Anda di luar radius titik absen',
                     style: TextStyle(
                       fontSize: 10.5,
                       fontWeight: FontWeight.w600,
@@ -777,21 +792,23 @@ class _CheckinMapPageState extends State<CheckinMapPage> {
 
 // ── Widget kecil ─────────────────────────────────────────────────────
 
-/// Marker titik absensi: label nama + pin. Biru = dalam radius 30 m.
-class _LocationMarkerLabel extends StatelessWidget {
+/// Marker titik absensi: label nama + pin. Biru = disorot (mis. dalam radius).
+/// Dipakai juga di peta pengajuan titik absen.
+class AttendancePointMarker extends StatelessWidget {
   final String name;
   final String type;
-  final bool inRadius;
+  final bool highlighted;
 
-  const _LocationMarkerLabel({
+  const AttendancePointMarker({
+    super.key,
     required this.name,
     required this.type,
-    required this.inRadius,
+    required this.highlighted,
   });
 
   @override
   Widget build(BuildContext context) {
-    final accent = inRadius ? const Color(0xFF2563EB) : AppColors.textSecondary;
+    final accent = highlighted ? const Color(0xFF2563EB) : AppColors.textSecondary;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -800,7 +817,7 @@ class _LocationMarkerLabel extends StatelessWidget {
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: inRadius ? const Color(0xFF2563EB) : AppColors.border, width: 1),
+            border: Border.all(color: highlighted ? const Color(0xFF2563EB) : AppColors.border, width: 1),
             boxShadow: [
               BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 4, offset: const Offset(0, 1)),
             ],
@@ -809,7 +826,11 @@ class _LocationMarkerLabel extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
-                type.toLowerCase().contains('workshop') ? Icons.engineering_rounded : Icons.warehouse_rounded,
+                switch (type.toLowerCase()) {
+                  'cabang' => Icons.apartment_rounded,
+                  'workshop' => Icons.engineering_rounded,
+                  _ => Icons.warehouse_rounded,
+                },
                 size: 11,
                 color: accent,
               ),
@@ -822,7 +843,7 @@ class _LocationMarkerLabel extends StatelessWidget {
                   style: TextStyle(
                     fontSize: 9,
                     fontWeight: FontWeight.w800,
-                    color: inRadius ? AppColors.textPrimary : AppColors.textSecondary,
+                    color: highlighted ? AppColors.textPrimary : AppColors.textSecondary,
                   ),
                 ),
               ),
@@ -830,7 +851,7 @@ class _LocationMarkerLabel extends StatelessWidget {
           ),
         ),
         Icon(
-          inRadius ? Icons.location_on_rounded : Icons.location_on_outlined,
+          highlighted ? Icons.location_on_rounded : Icons.location_on_outlined,
           size: 28,
           color: accent,
         ),

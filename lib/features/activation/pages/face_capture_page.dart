@@ -2,33 +2,46 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 import 'package:camera/camera.dart';
-import 'package:flutter/material.dart';
+import 'package:dio/dio.dart' show DioException;
+import 'package:flutter/foundation.dart' show compute;
+import 'package:material_ui/material_ui.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 import '../../../core/face/models/pose_type.dart';
 import '../../../core/face/models/face_data.dart';
 import '../../../core/face/database/face_database.dart';
 import '../../../core/face/services/face_detector_service.dart';
+import '../../../core/face/services/face_photo.dart';
 import '../../../core/face/services/pose_validator.dart';
 import '../widgets/circular_face_frame.dart';
 import '../widgets/pose_instruction_card.dart';
 import '../widgets/pose_progress_dots.dart';
-import '../../../core/auth/auth_service.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/api/api_config.dart';
 import '../../../core/database/user_database.dart';
 
 class FaceCapturePage extends StatefulWidget {
   final String nik;
-  final String? phone;
-  final String? password;
-  final String? tenantSchema;
-  const FaceCapturePage({
+
+  /// Token dari /activate. Null = pendaftaran wajah absensi.
+  final String? activationToken;
+
+  /// Dipanggil setelah wajah tersimpan di server, dengan foto wajah depan.
+  final ValueChanged<Uint8List?>? onFaceSaved;
+
+  /// Halaman penuh untuk pendaftaran wajah absensi (karyawan sudah login).
+  const FaceCapturePage({super.key, required this.nik})
+    : activationToken = null,
+      onFaceSaved = null;
+
+  /// Panel di dalam langkah Wajah pada halaman aktivasi. Tombol Kembali dan
+  /// pembuatan akun diurus halaman aktivasi.
+  const FaceCapturePage.activation({
     super.key,
     required this.nik,
-    this.phone,
-    this.password,
-    this.tenantSchema,
+    required String this.activationToken,
+    required ValueChanged<Uint8List?> this.onFaceSaved,
   });
 
   @override
@@ -56,6 +69,10 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
   bool _isCapturing = false;
   bool _isPoseTransitioning = false;
   FaceVerificationResult? _result;
+
+  /// Server tidak terjangkau: foto yang sama masih bisa dikirim ulang.
+  bool _canResend = false;
+  Uint8List? _frontPhoto;
   final List<String> _capturedImages = [];
 
   Timer? _captureTimer;
@@ -64,6 +81,10 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
   bool _isSettling = false;
   int _goodFrameCount = 0;
   static const _requiredGoodFrames = 6;
+
+  /// Detektor kadang melewatkan satu-dua frame saat wajah menoleh.
+  int _missedFrameCount = 0;
+  static const _maxMissedFrames = 2;
 
   static const _poses = [
     PoseType.center,
@@ -84,6 +105,7 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
   Future<void> _initCamera() async {
     try {
       final cameras = await availableCameras();
+      if (!mounted) return;
       if (cameras.isEmpty) {
         setState(() => _cameraError = 'Tidak ada kamera');
         return;
@@ -106,18 +128,50 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
       setState(() => _isCameraReady = true);
       _startCapture();
     } on CameraException catch (e) {
-      setState(() => _cameraError = 'Gagal mengakses kamera: ${e.description}');
+      if (!mounted) return;
+      setState(
+        () => _cameraError = e.code.startsWith('CameraAccess')
+            ? 'Izin kamera belum diberikan. Aktifkan lewat Pengaturan HP, lalu coba lagi.'
+            : 'Gagal mengakses kamera: ${e.description}',
+      );
     } catch (e) {
-      setState(() => _cameraError = 'Error: $e');
+      if (!mounted) return;
+      setState(() => _cameraError = 'Kamera tidak bisa dibuka.');
     }
   }
 
-  bool _isFaceInsideCircle(Face face, Size imageSize) {
-    final box = face.boundingBox;
-    final faceW = box.width;
-    final faceH = box.height;
-    final minSize = imageSize.shortestSide * 0.08;
-    return faceW > minSize && faceH > minSize;
+  void _retryCamera() {
+    _cameraController?.dispose();
+    _cameraController = null;
+    setState(() {
+      _isCameraReady = false;
+      _cameraError = null;
+    });
+    _initCamera();
+  }
+
+  /// Ulangi semua pose dari awal.
+  void _retakePhotos() {
+    setState(() {
+      _isCompleted = false;
+      _result = null;
+      _frontPhoto = null;
+    });
+    if (_isCameraReady) {
+      _startCapture();
+    } else {
+      _retryCamera();
+    }
+  }
+
+  /// Kirim ulang foto yang sudah diambil setelah koneksi gagal.
+  void _resendPhotos() {
+    setState(() {
+      _isCompleted = false;
+      _isProcessing = true;
+      _result = null;
+    });
+    _processVerification();
   }
 
   Future<void> _startImageStream() async {
@@ -135,48 +189,44 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
           _cameraController!.description,
         );
 
-        if (!mounted || result == null) return;
+        // Pose bisa sudah selesai selagi frame ini diperiksa.
+        if (!mounted || result == null || _isPoseTransitioning) return;
+        if (result.status != FaceDetectionStatus.noFace) _missedFrameCount = 0;
 
         switch (result.status) {
           case FaceDetectionStatus.noFace:
-            if (!_isCapturing) {
-              _stopCaptureTimer();
-              setState(() {
-                _status = CaptureStatus.noFace;
-                _hint = 'Wajah tidak terdeteksi';
-              });
+            _missedFrameCount++;
+            if (!_isCapturing || _missedFrameCount > _maxMissedFrames) {
+              _rejectFrame(CaptureStatus.noFace, 'Wajah tidak terdeteksi');
             }
             break;
 
           case FaceDetectionStatus.multipleFaces:
-            if (!_isCapturing) {
-              _stopCaptureTimer();
-              setState(() {
-                _status = CaptureStatus.multipleFaces;
-                _hint = 'Hanya satu wajah';
-              });
-            }
+            _rejectFrame(CaptureStatus.multipleFaces, 'Hanya satu wajah');
             break;
 
           case FaceDetectionStatus.detected:
-            final face = result.face!;
-            final imgSize = result.imageSize ?? Size(image.width.toDouble(), image.height.toDouble());
-
-            if (!_isFaceInsideCircle(face, imgSize)) {
-              _stopCaptureTimer();
-              setState(() {
-                _status = CaptureStatus.wrongPose;
-                _hint = 'Wajah harus berada di dalam lingkaran';
-              });
-              break;
+            final positionHint = result.positionHint;
+            if (positionHint != null) {
+              _rejectFrame(CaptureStatus.wrongPose, positionHint);
+            } else {
+              _onFaceDetected(result.face!);
             }
-
-            _onFaceDetected(face);
             break;
         }
       } finally {
         _isFrameProcessing = false;
       }
+    });
+  }
+
+  /// Frame tidak memenuhi syarat: hitungan tahan diulang dari awal.
+  void _rejectFrame(CaptureStatus status, String? hint) {
+    _goodFrameCount = 0;
+    _stopCaptureTimer();
+    setState(() {
+      _status = status;
+      _hint = hint;
     });
   }
 
@@ -186,7 +236,13 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
     if (_isPoseTransitioning) return;
 
     final currentPose = _poses[_currentPoseIndex];
-    final validation = PoseValidator.validate(currentPose, face);
+    final validation = PoseValidator.validate(
+      currentPose,
+      face,
+      mirrored: FaceDetectorService.isFrameMirrored(
+        _cameraController!.description,
+      ),
+    );
 
     if (validation.status == CaptureStatus.goodPose) {
       _goodFrameCount++;
@@ -203,12 +259,7 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
         });
       }
     } else {
-      _goodFrameCount = 0;
-      _stopCaptureTimer();
-      setState(() {
-        _status = validation.status;
-        _hint = validation.hint;
-      });
+      _rejectFrame(validation.status, validation.hint);
     }
   }
 
@@ -249,6 +300,7 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
     _isFrameProcessing = false;
     _isPoseTransitioning = false;
     _goodFrameCount = 0;
+    _missedFrameCount = 0;
     setState(() {
       _status = CaptureStatus.detecting;
       _captureProgress = 0.0;
@@ -266,7 +318,7 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
           children: [
             Container(
               width: 56, height: 56,
-              decoration: BoxDecoration(color: const Color(0xFFF59E0B).withOpacity(0.1), shape: BoxShape.circle),
+              decoration: BoxDecoration(color: const Color(0xFFF59E0B).withValues(alpha: 0.1), shape: BoxShape.circle),
               child: const Icon(Icons.warning_amber_rounded, size: 28, color: Color(0xFFF59E0B)),
             ),
             const SizedBox(height: 16),
@@ -320,10 +372,13 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
   Future<String?> _takePicture() async {
     try {
       if (_cameraController == null || !_cameraController!.value.isInitialized) return null;
-      final xFile = await _cameraController!.takePicture();
-      return xFile.path;
+      final path = (await _cameraController!.takePicture()).path;
+      final photo = File(path);
+      final cropped = await compute(cropPhotoToCircle, await photo.readAsBytes());
+      if (cropped != null) await photo.writeAsBytes(cropped, flush: true);
+      return path;
     } catch (e) {
-      print('[FACE] Take picture error: $e');
+      debugPrint('[FACE] Take picture error: $e');
       return null;
     }
   }
@@ -344,10 +399,11 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
     final imagePath = await _takePicture();
     if (imagePath != null) {
       _capturedImages.add(imagePath);
-      print('[FACE] Captured image: $imagePath');
+      debugPrint('[FACE] Captured image: $imagePath');
     } else {
-      print('[FACE] WARNING: Failed to capture image for pose $_currentPoseIndex');
+      debugPrint('[FACE] WARNING: Failed to capture image for pose $_currentPoseIndex');
     }
+    if (!mounted) return;
 
     setState(() {
       _status = CaptureStatus.captured;
@@ -407,11 +463,9 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
     });
   }
 
-  /// True saat halaman dibuka dari alur aktivasi akun baru
-  /// (butuh phone/password/tenantSchema). False = mode pendaftaran wajah
-  /// absensi: karyawan sudah login, kirim ke server pakai sesi Bearer.
-  bool get _isActivationFlow =>
-      widget.phone != null && widget.password != null && widget.tenantSchema != null;
+  /// True saat dipakai di alur aktivasi akun baru. False = mode pendaftaran
+  /// wajah absensi: karyawan sudah login, kirim ke server pakai sesi Bearer.
+  bool get _isActivationFlow => widget.activationToken != null;
 
   Future<void> _processVerification() async {
     final posesCompleted = _completedIndices.length;
@@ -422,87 +476,43 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
     final embedding = <double>[];
     final posesOk = posesCompleted >= 3;
 
-    print('[VERIFY] ==========================================');
-    print('[VERIFY] STEP 1: Verifikasi wajah selesai');
-    print('[VERIFY]   Poses: ${_completedIndices.length}/$_totalPoses');
-    print('[VERIFY]   Images: ${_capturedImages.length}');
-    print('[VERIFY]   Liveness: ${(livenessScore * 100).toStringAsFixed(0)}%');
-    print('[VERIFY]   Mode: ${_isActivationFlow ? "aktivasi akun" : "pendaftaran wajah absensi"}');
+    debugPrint('[VERIFY] ==========================================');
+    debugPrint('[VERIFY] STEP 1: Verifikasi wajah selesai');
+    debugPrint('[VERIFY]   Poses: ${_completedIndices.length}/$_totalPoses');
+    debugPrint('[VERIFY]   Images: ${_capturedImages.length}');
+    debugPrint('[VERIFY]   Liveness: ${(livenessScore * 100).toStringAsFixed(0)}%');
+    debugPrint('[VERIFY]   Mode: ${_isActivationFlow ? "aktivasi akun" : "pendaftaran wajah absensi"}');
 
     String? serverError;
     bool faceSaved = false;
 
     if (!posesOk) {
       serverError = 'Minimal 3 dari 4 pose harus berhasil.';
-    } else if (_isActivationFlow) {
-      // ── Alur aktivasi akun baru ──
-      print('[VERIFY] STEP 2: Kirim data ke server...');
-
-      print('[VERIFY]   2a. POST /activate...');
-      final activateResp = await authService.activate(widget.phone!, widget.nik);
-      if (!mounted) return;
-
-      String? activationToken;
-      if (activateResp.success) {
-        final data = activateResp.data;
-        if (data != null && data['activation_token'] != null) {
-          activationToken = data['activation_token'] as String;
-        }
-        print('[VERIFY]   ✓ Activation token obtained');
-      } else {
-        print('[VERIFY]   ✗ Activate gagal: ${activateResp.code} - ${activateResp.message}');
-      }
-
-      if (activationToken != null && _capturedImages.isNotEmpty) {
-        print('[VERIFY]   2b. POST /face/register (kirim ${_capturedImages.length} foto wajah)...');
-        faceSaved = await _sendFaceToServer(activationToken);
-        print(faceSaved ? '[VERIFY]   ✓ Face template tersimpan di server' : '[VERIFY]   ✗ Face register gagal');
-      }
-
-      if (activationToken != null && faceSaved) {
-        print('[VERIFY]   2c. POST /register (buat akun login)...');
-        final regResp = await authService.register(
-          activationToken,
-          widget.nik,
-          widget.password!,
-          widget.tenantSchema!,
-        );
-        if (!mounted) return;
-
-        if (regResp.success) {
-          print('[VERIFY]   ✓ Akun berhasil dibuat — tokens tersimpan');
-        } else {
-          serverError = regResp.message;
-          print('[VERIFY]   ✗ Register gagal: ${regResp.code} - ${regResp.message}');
-        }
-      } else if (!faceSaved && activationToken != null) {
-        serverError = 'Gagal menyimpan data wajah ke server.';
-      }
     } else {
-      // ── Alur pendaftaran wajah absensi (karyawan sudah login) ──
-      // Tidak perlu activation_token; ApiClient otomatis melampirkan
-      // Authorization: Bearer <access_token> dari sesi login.
-      print('[VERIFY] STEP 2: Kirim data wajah ke server (mode absensi)...');
-      faceSaved = await _sendFaceToServer(null);
-      print(faceSaved ? '[VERIFY]   ✓ Face template tersimpan di server' : '[VERIFY]   ✗ Face register gagal');
-      if (!faceSaved) {
-        serverError = 'Gagal menyimpan data wajah ke server.';
-      }
+      // Aktivasi memakai activation_token dari /activate; pendaftaran absensi
+      // memakai Authorization: Bearer yang dilampirkan ApiClient.
+      debugPrint('[VERIFY] STEP 2: Kirim ${_capturedImages.length} foto wajah ke server...');
+      serverError = await _sendFaceToServer(widget.activationToken);
+      faceSaved = serverError == null;
+      debugPrint(faceSaved ? '[VERIFY]   ✓ Face template tersimpan di server' : '[VERIFY]   ✗ Face register gagal');
     }
 
-    // Backup lokal untuk verifikasi offline — berlaku di kedua alur.
-    try {
-      await FaceDatabase.deactivateOldTemplates(widget.nik);
-      await FaceDatabase.saveFaceTemplate(
-        nik: widget.nik,
-        embedding: embedding,
-        livenessScore: livenessScore,
-        posesCaptured: _completedIndices.length,
-        captureQuality: quality,
-      );
-      print('[VERIFY]   ✓ Face template tersimpan di SQLite (backup)');
-    } catch (e) {
-      print('[VERIFY]   ✗ SQLite error: $e');
+    // Backup lokal untuk verifikasi offline. Saat aktivasi hanya disimpan bila
+    // server menerimanya, karena wajah yang ditolak masih akan diulang.
+    if (faceSaved || !_isActivationFlow) {
+      try {
+        await FaceDatabase.deactivateOldTemplates(widget.nik);
+        await FaceDatabase.saveFaceTemplate(
+          nik: widget.nik,
+          embedding: embedding,
+          livenessScore: livenessScore,
+          posesCaptured: _completedIndices.length,
+          captureQuality: quality,
+        );
+        debugPrint('[VERIFY]   ✓ Face template tersimpan di SQLite (backup)');
+      } catch (e) {
+        debugPrint('[VERIFY]   ✗ SQLite error: $e');
+      }
     }
 
     // Update flag face_registered di profil user (mst_user) agar validasi
@@ -513,14 +523,18 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
       } catch (_) {}
     }
 
-    print('[VERIFY] ==========================================');
+    debugPrint('[VERIFY] ==========================================');
 
     if (!mounted) return;
+    if (faceSaved && widget.onFaceSaved != null) {
+      widget.onFaceSaved!(_frontPhoto);
+      return;
+    }
     setState(() {
       _isProcessing = false;
       _isCompleted = true;
       _result = FaceVerificationResult(
-        success: posesOk && faceSaved,
+        success: posesOk && faceSaved && serverError == null,
         livenessScore: livenessScore,
         successfulPoses: _completedIndices.length,
         totalPoses: _totalPoses,
@@ -530,7 +544,18 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
     });
   }
 
-  Future<bool> _sendFaceToServer(String? activationToken) async {
+  /// Lewati kamera di tes: anggap semua pose selesai dengan foto [imagePaths].
+  @visibleForTesting
+  Future<void> completeCaptureForTest(List<String> imagePaths) {
+    _capturedImages.addAll(imagePaths);
+    _completedIndices.addAll(List.generate(_totalPoses, (i) => i));
+    return _processVerification();
+  }
+
+  /// Mengembalikan pesan error, atau null jika foto wajah tersimpan.
+  Future<String?> _sendFaceToServer(String? activationToken) async {
+    const genericError = 'Gagal menyimpan data wajah ke server.';
+    _canResend = false;
     try {
       final client = ApiClient.instance;
       final images = <Map<String, dynamic>>[];
@@ -541,6 +566,7 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
           final file = File(path);
           if (await file.exists()) {
             final bytes = await file.readAsBytes();
+            if (i == 0) _frontPhoto = bytes;
             final b64 = base64Encode(bytes);
             images.add({
               'angle': _poseAngles[i],
@@ -548,27 +574,37 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
             });
           }
         } catch (e) {
-          print('[FACE] Read image error: $e');
+          debugPrint('[FACE] Read image error: $e');
         }
       }
 
       if (images.isEmpty) {
-        print('[FACE] No images to send');
-        return false;
+        debugPrint('[FACE] No images to send');
+        return genericError;
       }
 
       final response = await client.dio.post(
         AppConfig.faceRegister,
         data: {
-          if (activationToken != null) 'activation_token': activationToken,
+          'activation_token': ?activationToken,
           'images': images,
         },
       );
 
-      return response.data['success'] == true;
+      return response.data['success'] == true ? null : genericError;
+    } on DioException catch (e) {
+      // Pesan server menjelaskan langkah berikutnya, mis. foto HR tidak cocok.
+      debugPrint('[FACE] Face register API error: ${e.response?.statusCode ?? e.type}');
+      if (e.response == null) {
+        _canResend = true;
+        return 'Server tidak terjangkau. Periksa koneksi internet Anda.';
+      }
+      final data = e.response?.data;
+      final message = data is Map ? data['message'] : null;
+      return message is String && message.isNotEmpty ? message : genericError;
     } catch (e) {
-      print('[FACE] Face register API error: $e');
-      return false;
+      debugPrint('[FACE] Face register API error: $e');
+      return genericError;
     }
   }
 
@@ -583,6 +619,16 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
 
   @override
   Widget build(BuildContext context) {
+    if (_isActivationFlow) {
+      return Container(
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: const Color(0xFF0F1923),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: _isCompleted ? _buildRetryPanel() : _buildCaptureScreen(),
+      );
+    }
     return PopScope(
       canPop: _isCompleted,
       onPopInvokedWithResult: (didPop, result) {
@@ -631,11 +677,12 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
             child: CircularFaceFrame(
               frameState: _getFrameState(),
               holdProgress: _captureProgress,
-              cameraPreview: _isCameraReady && _cameraController != null
-                  ? _buildCameraPreview()
-                  : _cameraError != null
-                      ? _buildCameraError()
-                      : null,
+              dimSurroundings: !_isActivationFlow,
+              cameraPreview: _cameraError != null
+                  ? _buildCameraError()
+                  : _isCameraReady && _cameraController != null
+                      ? _buildCameraPreview()
+                      : _buildCameraLoading(),
             ),
           ),
         ),
@@ -662,6 +709,23 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
     );
   }
 
+  Widget _buildCameraLoading() {
+    return Container(
+      decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFF1A2634)),
+      child: const Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          SizedBox(
+            width: 28, height: 28,
+            child: CircularProgressIndicator(color: Colors.white54, strokeWidth: 2),
+          ),
+          SizedBox(height: 12),
+          Text('Menyiapkan kamera…', style: TextStyle(color: Colors.white70, fontSize: 12)),
+        ],
+      ),
+    );
+  }
+
   Widget _buildCameraError() {
     return Container(
       width: 260, height: 260,
@@ -673,7 +737,12 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
           const SizedBox(height: 8),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: Text(_cameraError!, style: const TextStyle(color: Colors.white54, fontSize: 11), textAlign: TextAlign.center),
+            child: Text(_cameraError!, style: const TextStyle(color: Colors.white70, fontSize: 11), textAlign: TextAlign.center),
+          ),
+          TextButton(
+            onPressed: _retryCamera,
+            style: TextButton.styleFrom(foregroundColor: const Color(0xFF93C5FD)),
+            child: const Text('Coba Lagi', style: TextStyle(fontSize: 12)),
           ),
         ],
       ),
@@ -701,7 +770,7 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
             ),
           if (_isProcessing)
             _buildProcessing()
-          else if (_currentPoseIndex >= 0)
+          else if (_currentPoseIndex >= 0 && !_isActivationFlow)
             SizedBox(
               width: double.infinity, height: 40,
               child: OutlinedButton.icon(
@@ -723,18 +792,69 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
   Widget _buildProcessing() {
     return Container(
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(color: Colors.black.withOpacity(0.5), borderRadius: BorderRadius.circular(12)),
+      decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.5), borderRadius: BorderRadius.circular(12)),
       child: Column(
         children: [
           const CircularProgressIndicator(color: Color(0xFF2563EB), strokeWidth: 2),
           const SizedBox(height: 10),
           Text('Memproses ${_completedIndices.length} pose...', style: const TextStyle(color: Colors.white70, fontSize: 13)),
           const SizedBox(height: 4),
-          Text(
-            _isActivationFlow ? 'Menyimpan data wajah dan membuat akun' : 'Menyimpan data wajah ke server',
-            style: const TextStyle(color: Colors.white38, fontSize: 11),
+          const Text(
+            'Menyimpan data wajah ke server',
+            style: TextStyle(color: Colors.white54, fontSize: 11),
           ),
         ],
+      ),
+    );
+  }
+
+  /// Wajah belum tersimpan saat aktivasi: jelaskan alasannya dan beri jalan
+  /// mengulang tanpa meninggalkan langkah Wajah.
+  Widget _buildRetryPanel() {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 72, height: 72,
+              decoration: BoxDecoration(
+                color: const Color(0xFFF59E0B).withValues(alpha: 0.15),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                _canResend ? Icons.wifi_off_rounded : Icons.face_retouching_off_rounded,
+                size: 34,
+                color: const Color(0xFFF59E0B),
+              ),
+            ),
+            const SizedBox(height: 18),
+            const Text(
+              'Wajah Belum Tersimpan',
+              style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              _result?.errorMessage ?? 'Verifikasi wajah gagal.',
+              style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.5),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 22),
+            FilledButton.icon(
+              onPressed: _canResend ? _resendPhotos : _retakePhotos,
+              icon: Icon(_canResend ? Icons.refresh_rounded : Icons.camera_alt_outlined, size: 18),
+              label: Text(_canResend ? 'Kirim Ulang' : 'Ulangi Foto'),
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFF2563EB),
+                foregroundColor: Colors.white,
+                minimumSize: const Size(180, 48),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -752,7 +872,7 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
             Container(
               width: 100, height: 100,
               decoration: BoxDecoration(
-                color: (success ? const Color(0xFF22C55E) : const Color(0xFFEF4444)).withOpacity(0.15),
+                color: (success ? const Color(0xFF22C55E) : const Color(0xFFEF4444)).withValues(alpha: 0.15),
                 shape: BoxShape.circle,
               ),
               child: Icon(
@@ -763,19 +883,13 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
             ),
             const SizedBox(height: 24),
             Text(
-              success
-                  ? (_isActivationFlow ? 'Aktivasi Berhasil!' : 'Pendaftaran Wajah Berhasil!')
-                  : (_isActivationFlow ? 'Aktivasi Gagal' : 'Pendaftaran Wajah Gagal'),
+              success ? 'Pendaftaran Wajah Berhasil!' : 'Pendaftaran Wajah Gagal',
               style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 8),
             Text(
               success
-                  ? _isActivationFlow
-                      ? (hasError
-                          ? 'Data wajah tersimpan di server.\n${_result!.errorMessage}'
-                          : 'Akun Anda telah aktif.\nData wajah tersimpan di server.\nSilakan login untuk melanjutkan.')
-                      : 'Data wajah tersimpan di server.\nSilakan lanjutkan proses absensi.'
+                  ? 'Data wajah tersimpan di server.\nSilakan lanjutkan proses absensi.'
                   : hasError
                       ? 'Gagal menyimpan ke server:\n${_result!.errorMessage}'
                       : 'Verifikasi wajah gagal.\nMinimal 3 dari 4 pose harus berhasil.',
@@ -805,11 +919,7 @@ class _FaceCapturePageState extends State<FaceCapturePage> {
                   elevation: 0,
                   textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                 ),
-                child: Text(
-                  success
-                      ? (_isActivationFlow ? 'Login Sekarang' : 'Lanjut Absensi')
-                      : 'Kembali',
-                ),
+                child: Text(success ? 'Lanjut Absensi' : 'Kembali'),
               ),
             ),
           ],

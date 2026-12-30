@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../../core/face/models/pose_type.dart';
 
 class PoseProgressDots extends StatelessWidget {
@@ -44,13 +44,13 @@ class PoseProgressDots extends StatelessWidget {
                           ? const Color(0xFF22C55E)
                           : isCurrent
                               ? const Color(0xFF2563EB)
-                              : Colors.white.withOpacity(0.08),
+                              : Colors.white.withValues(alpha: 0.08),
                       borderRadius: BorderRadius.circular(12),
                       border: isCurrent ? Border.all(color: const Color(0xFF2563EB), width: 2) : null,
                       boxShadow: isCurrent
-                          ? [BoxShadow(color: const Color(0xFF2563EB).withOpacity(0.4), blurRadius: 10)]
+                          ? [BoxShadow(color: const Color(0xFF2563EB).withValues(alpha: 0.4), blurRadius: 10)]
                           : isCompleted
-                              ? [BoxShadow(color: const Color(0xFF22C55E).withOpacity(0.3), blurRadius: 6)]
+                              ? [BoxShadow(color: const Color(0xFF22C55E).withValues(alpha: 0.3), blurRadius: 6)]
                               : null,
                     ),
                     child: Center(

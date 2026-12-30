@@ -11,14 +11,25 @@ class PoseValidator {
   static int _blinkClosedFrames = 0;
   static const _blinkClosedFramesRequired = 3;
 
-  static PoseValidationState validate(PoseType pose, Face face) {
+  /// [mirrored] = frame kamera dicerminkan, lihat
+  /// `FaceDetectorService.isFrameMirrored`. Kiri dan kanan selalu dari sudut
+  /// pandang pengguna, sama dengan panah di layar.
+  static PoseValidationState validate(
+    PoseType pose,
+    Face face, {
+    required bool mirrored,
+  }) {
+    // Sudut positif = menoleh ke sisi kanan gambar. Itu kiri pengguna di gambar
+    // apa adanya, dan kanan pengguna di gambar yang dicerminkan.
+    final yaw = face.headEulerAngleY ?? 0;
+    final leftTurn = mirrored ? -yaw : yaw;
     switch (pose) {
       case PoseType.center:
         return _validateCenter(face);
       case PoseType.left:
-        return _validateLeft(face);
+        return _validateLeft(leftTurn);
       case PoseType.right:
-        return _validateRight(face);
+        return _validateRight(leftTurn);
       case PoseType.blink:
         return _validateBlink(face);
       case PoseType.smile:
@@ -53,29 +64,25 @@ class PoseValidator {
     return PoseValidationState(status: CaptureStatus.wrongPose, hint: hint);
   }
 
-  static PoseValidationState _validateLeft(Face face) {
-    final headY = face.headEulerAngleY ?? 0;
-
-    if (headY > _turnThreshold) {
+  static PoseValidationState _validateLeft(double leftTurn) {
+    if (leftTurn > _turnThreshold) {
       return const PoseValidationState(status: CaptureStatus.goodPose);
     }
 
     return PoseValidationState(
       status: CaptureStatus.wrongPose,
-      hint: headY > 5 ? 'Tengok lebih ke kiri' : 'Tengok perlahan ke kiri',
+      hint: leftTurn > 5 ? 'Tengok lebih ke kiri' : 'Tengok perlahan ke kiri',
     );
   }
 
-  static PoseValidationState _validateRight(Face face) {
-    final headY = face.headEulerAngleY ?? 0;
-
-    if (headY < -_turnThreshold) {
+  static PoseValidationState _validateRight(double leftTurn) {
+    if (leftTurn < -_turnThreshold) {
       return const PoseValidationState(status: CaptureStatus.goodPose);
     }
 
     return PoseValidationState(
       status: CaptureStatus.wrongPose,
-      hint: headY < -5 ? 'Tengok lebih ke kanan' : 'Tengok perlahan ke kanan',
+      hint: leftTurn < -5 ? 'Tengok lebih ke kanan' : 'Tengok perlahan ke kanan',
     );
   }
 

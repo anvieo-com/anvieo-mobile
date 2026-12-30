@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'api_config.dart';
 
@@ -48,11 +49,14 @@ class ApiClient {
       onError: _onError,
     ));
 
-    _dio.interceptors.add(LogInterceptor(
-      requestBody: true,
-      responseBody: true,
-      logPrint: _logPrint,
-    ));
+    // Hanya saat debug: log ini memuat password, token, dan API key.
+    if (kDebugMode) {
+      _dio.interceptors.add(LogInterceptor(
+        requestBody: true,
+        responseBody: true,
+        logPrint: _logPrint,
+      ));
+    }
   }
 
   /// Body request/response berisi base64 foto bisa ratusan KB.
@@ -71,6 +75,9 @@ class ApiClient {
 
   Dio get dio => _dio;
 
+  /// Dipanggil saat server menolak sesi ini karena passwordnya baru direset HR.
+  VoidCallback? onPasswordReset;
+
   Future<void> _onRequest(RequestOptions options, RequestInterceptorHandler handler) async {
     final timestamp = (DateTime.now().millisecondsSinceEpoch ~/ 1000).toString();
     options.headers[AppConfig.apiKeyHeader] = AppConfig.apiKey;
@@ -78,8 +85,9 @@ class ApiClient {
 
     // Request refresh-token tidak memakai Bearer access token (yang lama
     // justru expired) — cegah header basi ikut terkirim.
+    // Request yang membawa token sendiri (ganti password sementara) dibiarkan.
     final isRefreshCall = options.extra[_extraAuthRefresh] == true;
-    if (!isRefreshCall) {
+    if (!isRefreshCall && !options.headers.containsKey('Authorization')) {
       final token = await _storage.read(key: AppConfig.keyAccessToken);
       if (token != null && token.isNotEmpty) {
         options.headers['Authorization'] = 'Bearer $token';
@@ -94,6 +102,10 @@ class ApiClient {
   }
 
   Future<void> _onError(DioException error, ErrorInterceptorHandler handler) async {
+    if (error.response?.headers.value('x-password-change-required') == 'true') {
+      onPasswordReset?.call();
+    }
+
     final options = error.requestOptions;
     final isAuthError = error.response?.statusCode == 401;
     final isRefreshCall = options.extra[_extraAuthRefresh] == true;

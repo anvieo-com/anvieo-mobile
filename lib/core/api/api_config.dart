@@ -5,7 +5,7 @@ class AppConfig {
   // SERVER
   // ──────────────────────────────────────────────
   //static const String baseUrl = 'http://192.168.0.187:8000';
-  static const String baseUrl = 'https://anvieo-api-mobile-production.up.railway.app';
+  static const String baseUrl = 'https://apix.anvieo.com';
   static const String apiPrefix = '/api/v1';
 
   // ──────────────────────────────────────────────
@@ -66,6 +66,13 @@ class AppConfig {
   static const String attendanceBreakStart = '$apiPrefix/attendance/break-start';
   static const String attendanceBreakEnd = '$apiPrefix/attendance/break-end';
   static const String attendanceRequestLocation = '$apiPrefix/attendance/request-location';
+  static const String attendanceCheckLocation = '$apiPrefix/attendance/request-location/check';
+  static const String attendanceCorrectionOptions = '$apiPrefix/attendance/correction-options';
+  static const String attendanceCorrectionRequests = '$apiPrefix/attendance/correction-requests';
+
+  /// Radius absensi bawaan (meter): diusulkan saat mengajukan titik baru, dan
+  /// dipakai bila server tidak menyebut radius sebuah titik.
+  static const double defaultAttendanceRadius = 20;
 
   // ──────────────────────────────────────────────
   // PENGAJUAN ENDPOINTS (Ijin & Cuti)
@@ -73,6 +80,7 @@ class AppConfig {
   static const String pengajuanSummary = '$apiPrefix/pengajuan/summary';
   static const String pengajuanIjin = '$apiPrefix/pengajuan/ijin';
   static const String pengajuanCuti = '$apiPrefix/pengajuan/cuti';
+  static const String pengajuanCutiHitung = '$apiPrefix/pengajuan/cuti/hitung';
   static const String pengajuanCutiBalance = '$apiPrefix/pengajuan/cuti-balance';
   static const String pengajuanMasterTipeIjin = '$apiPrefix/pengajuan/master/tipe-ijin';
   static const String pengajuanMasterTipeCuti = '$apiPrefix/pengajuan/master/tipe-cuti';

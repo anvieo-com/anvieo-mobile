@@ -1,17 +1,22 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
+import '../../../core/api/api_config.dart';
+import '../../../core/api/api_models.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/database/user_database.dart';
+import '../../../core/services/address_service.dart';
 import '../../../core/services/attendance_service.dart';
+import 'checkin_map_page.dart' show AbsenLocation, AttendancePointMarker;
 
 /// Halaman Titik Absen: peta OSM full-screen dengan pin marker di tengah.
 /// Geser peta untuk memilih titik, lalu tekan tombol pengajuan untuk
 /// mengajukan titik lokasi absensi baru (masuk ke Portal untuk disetujui).
+/// Titik absen semua cabang di wilayah karyawan ikut ditampilkan sebagai marker.
 class TitikAbsenPage extends StatefulWidget {
   const TitikAbsenPage({super.key});
 
@@ -29,18 +34,83 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
   LatLng _center = _defaultCenter;
   Position? _userPosition;
   bool _isLocating = true;
+  bool _isChecking = false;
   String? _locationError;
+
+  List<AbsenLocation> _points = [];
+  bool _isLoadingPoints = true;
+  String? _pointsError;
 
   @override
   void initState() {
     super.initState();
     _initLocation();
+    _loadPoints();
   }
 
   @override
   void dispose() {
     _positionStream?.cancel();
     super.dispose();
+  }
+
+  /// Titik absen semua cabang di wilayah karyawan ini, termasuk cabangnya sendiri.
+  Future<void> _loadPoints() async {
+    setState(() {
+      _isLoadingPoints = true;
+      _pointsError = null;
+    });
+    List<AbsenLocation>? points;
+    var error = '';
+    try {
+      final result = await attendanceService.getAttendanceLocations(region: true);
+      error = result.message;
+      if (result.success && result.data is Map) {
+        points = [
+          for (final item in (result.data as Map)['items'] as List? ?? const [])
+            AbsenLocation.fromJson(Map<String, dynamic>.from(item as Map)),
+        ];
+      }
+    } catch (e) {
+      error = '';
+      debugPrint('[TITIK ABSEN] Daftar titik tidak terbaca: ${e.runtimeType}');
+    }
+    if (!mounted) return;
+    setState(() {
+      _points = points ?? _points;
+      _pointsError = points != null
+          ? null
+          : error.isEmpty
+              ? 'Titik absen cabang gagal dimuat.'
+              : error;
+      _isLoadingPoints = false;
+    });
+  }
+
+  /// Titik terdekat dari posisi GPS, atau dari pin bila GPS belum terbaca.
+  (AbsenLocation, double)? get _nearestPoint {
+    final gps = _userPosition;
+    final from = gps == null ? _center : LatLng(gps.latitude, gps.longitude);
+    (AbsenLocation, double)? nearest;
+    for (final point in _points) {
+      final meters = const Distance().distance(from, LatLng(point.lat, point.lng));
+      if (nearest == null || meters < nearest.$2) nearest = (point, meters);
+    }
+    return nearest;
+  }
+
+  /// Atur peta supaya semua titik di wilayah terlihat sekaligus.
+  void _showPoints() {
+    if (_points.length == 1) {
+      _mapController.move(LatLng(_points.first.lat, _points.first.lng), _initialZoom);
+    } else {
+      _mapController.fitCamera(CameraFit.coordinates(
+        coordinates: [for (final point in _points) LatLng(point.lat, point.lng)],
+        padding: const EdgeInsets.fromLTRB(80, 180, 80, 140),
+        maxZoom: _initialZoom,
+      ));
+    }
+    setState(() => _center = _mapController.camera.center);
   }
 
   Future<void> _initLocation() async {
@@ -125,7 +195,8 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
     setState(() {
       _userPosition = pos;
       _locationError = null;
-      _center = LatLng(pos.latitude, pos.longitude);
+      // Pembaruan GPS tidak boleh menggeser titik yang sudah dipilih lewat pin.
+      if (moveMap) _center = LatLng(pos.latitude, pos.longitude);
     });
     try {
       if (moveMap) {
@@ -136,19 +207,29 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
 
   void _recenterToUser() {
     if (_userPosition == null) return;
-    _mapController.move(
-      LatLng(_userPosition!.latitude, _userPosition!.longitude),
-      _initialZoom,
-    );
+    final position = LatLng(_userPosition!.latitude, _userPosition!.longitude);
+    setState(() => _center = position);
+    _mapController.move(position, _initialZoom);
   }
 
-  void _openRequestForm() {
+  Future<void> _openRequestForm() async {
+    final point = _center;
+    setState(() => _isChecking = true);
+    final check = await attendanceService.checkLocation(lat: point.latitude, lng: point.longitude);
+    if (!mounted) return;
+    setState(() => _isChecking = false);
+    // Kegagalan lain (mis. server belum punya pengecekan ini) tidak menahan formulir;
+    // server tetap memeriksa lagi saat pengajuan dikirim.
+    if (isPointTaken(check)) {
+      await showPointTakenWarning(context, check.message);
+      return;
+    }
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => _TitikAbsenRequestFormPage(
-          lat: _center.latitude,
-          lng: _center.longitude,
+        builder: (_) => TitikAbsenRequestFormPage(
+          lat: point.latitude,
+          lng: point.longitude,
           gpsAccuracy: _userPosition?.accuracy,
         ),
       ),
@@ -179,6 +260,31 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
                 userAgentPackageName: 'com.envieo.ess',
                 tileProvider: _CachedTileProvider(),
               ),
+              CircleLayer(
+                circles: [
+                  for (final point in _points)
+                    CircleMarker(
+                      point: LatLng(point.lat, point.lng),
+                      radius: point.radius,
+                      useRadiusInMeter: true,
+                      color: const Color(0xFF2563EB).withValues(alpha: 0.10),
+                      borderColor: const Color(0xFF2563EB).withValues(alpha: 0.55),
+                      borderStrokeWidth: 2,
+                    ),
+                ],
+              ),
+              MarkerLayer(
+                markers: [
+                  for (final point in _points)
+                    Marker(
+                      point: LatLng(point.lat, point.lng),
+                      width: 150,
+                      height: 58,
+                      alignment: Alignment.topCenter,
+                      child: AttendancePointMarker(name: point.name, type: point.type, highlighted: true),
+                    ),
+                ],
+              ),
               if (_userPosition != null)
                 MarkerLayer(
                   markers: [
@@ -190,8 +296,12 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
                     ),
                   ],
                 ),
-              const RichAttributionWidget(
-                attributions: [TextSourceAttribution('© OpenStreetMap contributors')],
+              SafeArea(
+                child: ExpandableAttributionLayer(
+                  customButtonTooltipTextBuilder: (isExpanded) =>
+                      isExpanded ? 'Sembunyikan atribusi' : 'Tampilkan atribusi',
+                  expandedBuilder: (_) => const Text('© OpenStreetMap contributors'),
+                ),
               ),
             ],
           ),
@@ -212,7 +322,14 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
               child: Align(
                 alignment: Alignment.topCenter,
-                child: _locationInfoCard(),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _locationInfoCard(),
+                    const SizedBox(height: 6),
+                    _nearestPointCard(),
+                  ],
+                ),
               ),
             ),
           ),
@@ -228,7 +345,7 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
                   children: [
                     const Text(
                       'Geser peta agar pin tepat di titik yang diinginkan',
-                      style: TextStyle(fontSize: 9, color: AppColors.textHint),
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.textSecondary),
                     ),
                     const SizedBox(height: 8),
                     Row(
@@ -249,11 +366,11 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
                         const SizedBox(width: 10),
                         Expanded(
                           child: ElevatedButton.icon(
-                            onPressed: _openRequestForm,
+                            onPressed: _isChecking ? null : _openRequestForm,
                             icon: const Icon(Icons.add_location_alt_rounded, size: 18),
-                            label: const Text(
-                              'Pengajuan Titik Absen',
-                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                            label: Text(
+                              _isChecking ? 'Memeriksa titik...' : 'Pengajuan Titik Absen',
+                              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
                             ),
                             style: ElevatedButton.styleFrom(
                               backgroundColor: AppColors.primary,
@@ -287,19 +404,21 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
           ),
 
           // Overlay loading / error lokasi
-          if (_isLocating || _locationError != null)
+          if (_isLocating || _locationError != null) ...[
             Positioned.fill(
               child: IgnorePointer(
-                child: Container(
-                  color: Colors.black.withValues(alpha: _isLocating ? 0.15 : 0.5),
-                  alignment: Alignment.center,
-                  padding: const EdgeInsets.all(32),
-                  child: _isLocating
-                      ? const CircularProgressIndicator(color: AppColors.primary)
-                      : _locationErrorPanel(),
-                ),
+                child: ColoredBox(color: Colors.black.withValues(alpha: _isLocating ? 0.15 : 0.5)),
               ),
             ),
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.all(32),
+                child: _isLocating
+                    ? const CircularProgressIndicator(color: AppColors.primary)
+                    : _locationErrorPanel(),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -407,6 +526,57 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
     );
   }
 
+  /// Titik absen yang paling dekat. Ketuk untuk melihat semua titik di wilayah,
+  /// karena titik yang jauh berada di luar area peta yang terlihat.
+  Widget _nearestPointCard() {
+    final nearest = _nearestPoint;
+    final (icon, text, onTap) = switch (nearest) {
+      (final point, final meters) => (Icons.apartment_rounded, '${point.name} • ${_distanceLabel(meters)}', _showPoints),
+      null when _isLoadingPoints => (Icons.hourglass_top_rounded, 'Memuat titik absen cabang...', null),
+      null when _pointsError != null => (Icons.refresh_rounded, '$_pointsError Ketuk untuk coba lagi.', _loadPoints),
+      null => (Icons.info_outline_rounded, 'Belum ada titik absen di wilayah Anda.', null),
+    };
+    return Material(
+      color: AppColors.surface.withValues(alpha: 0.95),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(color: AppColors.border.withValues(alpha: 0.7)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+          child: Row(
+            children: [
+              Icon(icon, size: 16, color: const Color(0xFF2563EB)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  text,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: AppColors.textPrimary),
+                ),
+              ),
+              if (nearest != null) ...[
+                const SizedBox(width: 8),
+                Text(
+                  _points.length > 1 ? 'Lihat ${_points.length} titik' : 'Lihat',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF2563EB)),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  static String _distanceLabel(double meters) => meters < 1000
+      ? '${meters.round()} m'
+      : '${(meters / 1000).toStringAsFixed(1).replaceAll('.', ',')} km';
+
   Map<String, String> _signalQuality(double? accuracy) {
     if (accuracy == null) return {'label': 'Mencari'};
     if (accuracy <= 10) return {'label': 'Baik'};
@@ -426,6 +596,34 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
         return const Color(0xFFDC2626);
     }
   }
+}
+
+/// Server menolak karena sudah ada titik absensi dalam radius 20 meter.
+bool isPointTaken(ApiResponse response) => !response.success && response.code == 409;
+
+Future<void> showPointTakenWarning(BuildContext context, String message) {
+  return showDialog<void>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: const Row(
+        children: [
+          Icon(Icons.warning_amber_rounded, color: Color(0xFFF59E0B), size: 22),
+          SizedBox(width: 8),
+          Expanded(
+            child: Text('Titik Absensi Sudah Ada', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          ),
+        ],
+      ),
+      content: Text(message, style: const TextStyle(fontSize: 13, height: 1.4)),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: const Text('Pilih titik lain', style: TextStyle(fontWeight: FontWeight.w700)),
+        ),
+      ],
+    ),
+  );
 }
 
 // ── Widget kecil ─────────────────────────────────────────────────────
@@ -489,40 +687,47 @@ class _CachedTileProvider extends TileProvider {
 
 // ── Form Pengajuan Titik Absen ──────────────────────────────────────
 
-class _TitikAbsenRequestFormPage extends StatefulWidget {
+/// Setelah pengajuan terkirim, halaman ini kembali ke beranda, bukan ke peta.
+class TitikAbsenRequestFormPage extends StatefulWidget {
   final double lat;
   final double lng;
   final double? gpsAccuracy;
 
-  const _TitikAbsenRequestFormPage({
+  const TitikAbsenRequestFormPage({
+    super.key,
     required this.lat,
     required this.lng,
     this.gpsAccuracy,
   });
 
   @override
-  State<_TitikAbsenRequestFormPage> createState() => _TitikAbsenRequestFormPageState();
+  State<TitikAbsenRequestFormPage> createState() => _TitikAbsenRequestFormPageState();
 }
 
-class _TitikAbsenRequestFormPageState extends State<_TitikAbsenRequestFormPage> {
+class _TitikAbsenRequestFormPageState extends State<TitikAbsenRequestFormPage> {
   final _formKey = GlobalKey<FormState>();
   final _namaLokasiController = TextEditingController();
+  final _alamatController = TextEditingController();
   final _picController = TextEditingController();
   final _phoneController = TextEditingController();
   final _keteranganController = TextEditingController();
 
   Map<String, dynamic>? _userData;
   bool _isSubmitting = false;
+  bool _isFindingAddress = false;
+  bool _addressNotFound = false;
 
   @override
   void initState() {
     super.initState();
     _loadUserData();
+    _findAddress();
   }
 
   @override
   void dispose() {
     _namaLokasiController.dispose();
+    _alamatController.dispose();
     _picController.dispose();
     _phoneController.dispose();
     _keteranganController.dispose();
@@ -534,6 +739,23 @@ class _TitikAbsenRequestFormPageState extends State<_TitikAbsenRequestFormPage> 
     if (user != null && mounted) {
       setState(() => _userData = user);
     }
+  }
+
+  /// Isi alamat dari koordinat titik. Alamat yang diketik pengguna selama
+  /// pencarian berjalan tidak ditimpa.
+  Future<void> _findAddress() async {
+    final before = _alamatController.text;
+    setState(() {
+      _isFindingAddress = true;
+      _addressNotFound = false;
+    });
+    final address = await addressService.addressOf(widget.lat, widget.lng);
+    if (!mounted) return;
+    setState(() {
+      _isFindingAddress = false;
+      _addressNotFound = address == null;
+      if (address != null && _alamatController.text == before) _alamatController.text = address;
+    });
   }
 
   String? _unitBisnisNama() {
@@ -568,6 +790,7 @@ class _TitikAbsenRequestFormPageState extends State<_TitikAbsenRequestFormPage> 
       lat: widget.lat,
       lng: widget.lng,
       namaLokasi: _namaLokasiController.text.trim(),
+      address: _alamatController.text.trim(),
       pic: _picController.text.trim(),
       phone: _phoneController.text.trim(),
       keterangan: _keteranganController.text.trim(),
@@ -606,6 +829,10 @@ class _TitikAbsenRequestFormPageState extends State<_TitikAbsenRequestFormPage> 
           ],
         ),
       );
+      if (mounted) Navigator.of(context).popUntil((route) => route.isFirst);
+    } else if (isPointTaken(result)) {
+      await showPointTakenWarning(context, result.message);
+      // Titiknya hanya bisa diganti di peta.
       if (mounted) Navigator.pop(context);
     } else {
       ScaffoldMessenger.of(context).hideCurrentSnackBar();
@@ -641,13 +868,18 @@ class _TitikAbsenRequestFormPageState extends State<_TitikAbsenRequestFormPage> 
                       icon: Icons.gps_fixed_rounded,
                       child: Row(
                         children: [
-                          Expanded(child: _infoField('Latitude', widget.lat.toStringAsFixed(6))),
+                          Expanded(flex: 8, child: _infoField('Latitude', widget.lat.toStringAsFixed(6))),
                           const SizedBox(width: 12),
-                          Expanded(child: _infoField('Longitude', widget.lng.toStringAsFixed(6))),
+                          Expanded(flex: 8, child: _infoField('Longitude', widget.lng.toStringAsFixed(6))),
                           if (widget.gpsAccuracy != null) ...[
                             const SizedBox(width: 12),
-                            Expanded(child: _infoField('Akurasi', '±${widget.gpsAccuracy!.toStringAsFixed(0)} m')),
+                            Expanded(flex: 5, child: _infoField('Akurasi', '±${widget.gpsAccuracy!.toStringAsFixed(0)} m')),
                           ],
+                          const SizedBox(width: 12),
+                          Expanded(
+                            flex: 5,
+                            child: _infoField('Radius', '${AppConfig.defaultAttendanceRadius.toStringAsFixed(0)} m'),
+                          ),
                         ],
                       ),
                     ),
@@ -673,6 +905,34 @@ class _TitikAbsenRequestFormPageState extends State<_TitikAbsenRequestFormPage> 
                       icon: Icons.location_on_outlined,
                       textCapitalization: TextCapitalization.sentences,
                       validator: (v) => (v == null || v.trim().isEmpty) ? 'Nama lokasi wajib diisi' : null,
+                    ),
+                    const SizedBox(height: 10),
+                    _textField(
+                      controller: _alamatController,
+                      label: 'Alamat',
+                      hint: _isFindingAddress ? 'Mencari alamat titik ini...' : 'Alamat titik absen',
+                      icon: Icons.map_outlined,
+                      minLines: 1,
+                      maxLines: 4,
+                      maxLength: AddressService.maxLength,
+                      textCapitalization: TextCapitalization.sentences,
+                      helperText: _addressNotFound
+                          ? 'Alamat tidak ditemukan. Isi sendiri atau cari lagi.'
+                          : 'Alamat dari © OpenStreetMap, boleh diperbaiki.',
+                      suffixIcon: _isFindingAddress
+                          ? const Padding(
+                              padding: EdgeInsets.all(14),
+                              child: SizedBox(
+                                width: 16, height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              ),
+                            )
+                          : IconButton(
+                              onPressed: _findAddress,
+                              icon: const Icon(Icons.refresh_rounded, size: 18, color: AppColors.textHint),
+                              tooltip: 'Cari alamat lagi',
+                            ),
+                      validator: (v) => (v == null || v.trim().isEmpty) ? 'Alamat wajib diisi' : null,
                     ),
                     const SizedBox(height: 10),
                     _textField(
@@ -822,7 +1082,10 @@ class _TitikAbsenRequestFormPageState extends State<_TitikAbsenRequestFormPage> 
       children: [
         Text(label, style: const TextStyle(fontSize: 9, color: AppColors.textHint)),
         const SizedBox(height: 2),
-        Text(value, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(value, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
+        ),
       ],
     );
   }
@@ -854,19 +1117,29 @@ class _TitikAbsenRequestFormPageState extends State<_TitikAbsenRequestFormPage> 
     required IconData icon,
     String? Function(String?)? validator,
     TextInputType? keyboardType,
+    int? minLines,
     int maxLines = 1,
+    int? maxLength,
+    String? helperText,
+    Widget? suffixIcon,
     TextCapitalization textCapitalization = TextCapitalization.none,
   }) {
     return TextFormField(
       controller: controller,
       validator: validator,
       keyboardType: keyboardType,
+      minLines: minLines,
       maxLines: maxLines,
+      maxLength: maxLength,
       textCapitalization: textCapitalization,
       style: const TextStyle(fontSize: 13),
       decoration: InputDecoration(
         labelText: '$label *',
         hintText: hint,
+        helperText: helperText,
+        helperStyle: const TextStyle(fontSize: 10, color: AppColors.textHint),
+        counterText: '',
+        suffixIcon: suffixIcon,
         labelStyle: const TextStyle(fontSize: 12),
         hintStyle: const TextStyle(fontSize: 12, color: AppColors.textHint),
         prefixIcon: Icon(icon, size: 18, color: AppColors.textHint),

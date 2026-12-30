@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/database/attendance_database.dart';
 import '../../core/services/attendance_service.dart';
@@ -22,6 +22,7 @@ class _AbsenPageState extends State<AbsenPage> {
 
   List<Map<String, dynamic>> _todayShifts = [];
   Map<String, List<Map<String, dynamic>>> _monthData = {};
+  Map<String, int> _faceAnomalyCounts = {};
   List<Map<String, dynamic>> _ijinList = [];
   List<Map<String, dynamic>> _cutiList = [];
   String? _apiMessage;
@@ -46,7 +47,7 @@ class _AbsenPageState extends State<AbsenPage> {
   }
 
   Future<void> _loadData() async {
-    setState(() => _loading = true);
+    setState(() => _loading = _loading || (_todayShifts.isEmpty && _monthData.isEmpty));
 
     try {
       final apiRes = await attendanceService.getTodayAttendance();
@@ -60,16 +61,7 @@ class _AbsenPageState extends State<AbsenPage> {
           .map(AttendanceDatabase.dbRowToRecord)
           .toList();
 
-      final startDate = '${_focusedMonth.year}-${_focusedMonth.month.toString().padLeft(2, '0')}-01';
-      final lastDay = DateTime(_focusedMonth.year, _focusedMonth.month + 1, 0).day;
-      final endDate = '${_focusedMonth.year}-${_focusedMonth.month.toString().padLeft(2, '0')}-${lastDay.toString().padLeft(2, '0')}';
-
-      await attendanceService.getAttendanceHistory(startDate, endDate);
-
-      _monthData = await AttendanceDatabase.getAttendanceMapByMonth(
-        _focusedMonth.year,
-        _focusedMonth.month,
-      );
+      await _loadMonthlyHistory();
 
       // Load Ijin, Lembur, Dinas & Sakit
       try {
@@ -97,16 +89,7 @@ class _AbsenPageState extends State<AbsenPage> {
 
   Future<void> _loadMonthData() async {
     try {
-      final startDate = '${_focusedMonth.year}-${_focusedMonth.month.toString().padLeft(2, '0')}-01';
-      final lastDay = DateTime(_focusedMonth.year, _focusedMonth.month + 1, 0).day;
-      final endDate = '${_focusedMonth.year}-${_focusedMonth.month.toString().padLeft(2, '0')}-${lastDay.toString().padLeft(2, '0')}';
-
-      await attendanceService.getAttendanceHistory(startDate, endDate);
-
-      _monthData = await AttendanceDatabase.getAttendanceMapByMonth(
-        _focusedMonth.year,
-        _focusedMonth.month,
-      );
+      await _loadMonthlyHistory();
 
       try {
         final ijinRes = await pengajuanService.listIjin(page: 1, perPage: 100);
@@ -129,6 +112,44 @@ class _AbsenPageState extends State<AbsenPage> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _loadMonthlyHistory() async {
+    final month = _focusedMonth;
+    final prefix = '${month.year}-${month.month.toString().padLeft(2, '0')}';
+    final lastDay = DateTime(month.year, month.month + 1, 0).day;
+    final response = await attendanceService.getAttendanceHistory(
+      '$prefix-01',
+      '$prefix-${lastDay.toString().padLeft(2, '0')}',
+      includeFaceAnomalies: true,
+    );
+    final records = await AttendanceDatabase.getAttendanceMapByMonth(
+      month.year,
+      month.month,
+    );
+    if (!mounted || _focusedMonth != month) return;
+    _monthData = records;
+    if (response.success) {
+      final counts = response.meta?['face_anomaly_counts'];
+      _faceAnomalyCounts = {
+        if (counts is Map)
+          for (final entry in counts.entries)
+            if (entry.key is String && entry.value is int)
+              entry.key as String: entry.value as int,
+      };
+    }
+  }
+
+  bool _wasVisible = true;
+
+  /// Tab ini tetap hidup di IndexedStack. Muat ulang saat dibuka lagi supaya
+  /// absen dari Beranda tidak tampil "Pending" dengan tombol Check-In di sini.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = Visibility.of(context);
+    if (visible && !_wasVisible) _loadData();
+    _wasVisible = visible;
+  }
+
   List<Map<String, dynamic>> _getPermitsForDate(String dateStr) {
     return _ijinList.where((item) {
       final rawDate = (item['date'] ?? item['start_date'] ?? item['created_at'] ?? '').toString();
@@ -148,6 +169,7 @@ class _AbsenPageState extends State<AbsenPage> {
 
   Future<void> _doClockIn(Map<String, dynamic> shift) async {
     final shiftModel = _toShiftModel(shift);
+    final shiftId = int.tryParse(shiftModel.idShift.toString());
     final result = await Navigator.push<CheckinLocationResult>(
       context,
       MaterialPageRoute(
@@ -162,6 +184,8 @@ class _AbsenPageState extends State<AbsenPage> {
         context,
         MaterialPageRoute(
           builder: (_) => CheckinSelfiePage(
+            isCheckOut: false,
+            shiftId: shiftId,
             shiftName: shiftModel.shiftName,
             locationName: result.name,
             workHours: shiftModel.displayWorkHours.isNotEmpty ? shiftModel.displayWorkHours : shiftModel.displayCheckInWindow,
@@ -169,11 +193,14 @@ class _AbsenPageState extends State<AbsenPage> {
         ),
       );
     }
-    if (!mounted || selfieImage == null) return;
+    if (!mounted) return;
+    if (selfieImage == null) {
+      await _loadMonthData();
+      return;
+    }
 
     setState(() => _loading = true);
     try {
-      final shiftId = shift['shift']?['id'] as int?;
       final res = await attendanceService.clockIn(
         lat: result.userLat,
         lng: result.userLng,
@@ -199,6 +226,7 @@ class _AbsenPageState extends State<AbsenPage> {
 
   Future<void> _doClockOut(Map<String, dynamic> shift) async {
     final shiftModel = _toShiftModel(shift);
+    final shiftId = int.tryParse(shiftModel.idShift.toString());
     final result = await Navigator.push<CheckinLocationResult>(
       context,
       MaterialPageRoute(
@@ -213,6 +241,8 @@ class _AbsenPageState extends State<AbsenPage> {
         context,
         MaterialPageRoute(
           builder: (_) => CheckinSelfiePage(
+            isCheckOut: true,
+            shiftId: shiftId,
             shiftName: shiftModel.shiftName,
             locationName: result.name,
             workHours: shiftModel.displayWorkHours.isNotEmpty ? shiftModel.displayWorkHours : shiftModel.displayCheckInWindow,
@@ -220,11 +250,14 @@ class _AbsenPageState extends State<AbsenPage> {
         ),
       );
     }
-    if (!mounted || selfieImage == null) return;
+    if (!mounted) return;
+    if (selfieImage == null) {
+      await _loadMonthData();
+      return;
+    }
 
     setState(() => _loading = true);
     try {
-      final shiftId = shift['shift']?['id'] as int?;
       final res = await attendanceService.clockOut(
         lat: result.userLat,
         lng: result.userLng,
@@ -281,6 +314,7 @@ class _AbsenPageState extends State<AbsenPage> {
       breakFinish: shift['break_end']?.toString() ?? '',
       shiftStart: shift['start_time']?.toString() ?? '',
       shiftEnd: shift['end_time']?.toString() ?? '',
+      employeeTimezone: record['employee_timezone']?.toString() ?? 'Asia/Jakarta',
       clockIn: record['clock_in']?.toString(),
       clockOut: record['clock_out']?.toString(),
       attendanceDate: record['attendance_date']?.toString(),
@@ -607,7 +641,9 @@ class _AbsenPageState extends State<AbsenPage> {
 
     final dayPermits = _getPermitsForDate(dateStr);
     final dayLeaves = _getLeavesForDate(dateStr);
-    final hasAnyActivity = records.isNotEmpty || dayPermits.isNotEmpty || dayLeaves.isNotEmpty;
+    final rejectedSelfies = _faceAnomalyCounts[dateStr] ?? 0;
+    final hasAnyActivity = records.isNotEmpty || dayPermits.isNotEmpty ||
+        dayLeaves.isNotEmpty || rejectedSelfies > 0;
 
     if (!hasAnyActivity) {
       return SliverToBoxAdapter(
@@ -679,8 +715,13 @@ class _AbsenPageState extends State<AbsenPage> {
                 children: [
                   const Icon(Icons.schedule_rounded, size: 14, color: AppColors.textSecondary),
                   const SizedBox(width: 6),
-                  Text(dateDisplay, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.textSecondary)),
-                  const Spacer(),
+                  Expanded(
+                    child: Text(
+                      dateDisplay,
+                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.textSecondary),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
                   if (summaryStr.isNotEmpty)
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -696,6 +737,16 @@ class _AbsenPageState extends State<AbsenPage> {
                 ],
               ),
             ),
+
+            if (rejectedSelfies > 0)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: _buildSectionHeader(
+                  '$rejectedSelfies percobaan selfie ditolak Garda',
+                  Icons.face_retouching_off_rounded,
+                  _cRed,
+                ),
+              ),
 
             // 1. Shift Records
             if (records.isNotEmpty) ...[
@@ -1512,7 +1563,7 @@ class _AbsenPageState extends State<AbsenPage> {
                   ),
                 // Istirahat jadwal
                 if (hasBreak)
-                  _infoChip(Icons.coffee_rounded, 'Istirahat: $breakStart – $breakEnd', _cGray),
+                  _infoChip(Icons.coffee_rounded, 'Istirahat: ${_formatClockTime(breakStart)} – ${_formatClockTime(breakEnd)}', _cGray),
               ],
             ),
           ),

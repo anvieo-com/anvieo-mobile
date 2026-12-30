@@ -6,7 +6,8 @@ plugins {
 
 android {
     namespace = "com.envieo.ess"
-    compileSdk = flutter.compileSdkVersion
+    // Diminta flutter_local_notifications 23 dan androidx.core 1.19; bawaan Flutter 3.50 masih 36.
+    compileSdk = 37
     ndkVersion = "28.2.13676358"
 
     compileOptions {
@@ -14,10 +15,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
         // Dibutuhkan oleh flutter_local_notifications
         isCoreLibraryDesugaringEnabled = true
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
     }
 
     defaultConfig {
@@ -32,6 +29,12 @@ android {
         release {
             signingConfig = signingConfigs.getByName("debug")
         }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
 }
 

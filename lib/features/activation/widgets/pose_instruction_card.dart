@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../../core/face/models/pose_type.dart';
 import '../../../core/face/models/face_data.dart';
 
@@ -27,9 +27,9 @@ class PoseInstructionCard extends StatelessWidget {
         margin: const EdgeInsets.symmetric(horizontal: 32),
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         decoration: BoxDecoration(
-          color: Colors.black.withOpacity(0.75),
+          color: Colors.black.withValues(alpha: 0.75),
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: _statusColor.withOpacity(0.4), width: 1),
+          border: Border.all(color: _statusColor.withValues(alpha: 0.4), width: 1),
         ),
         child: Row(
           children: [
@@ -37,7 +37,7 @@ class PoseInstructionCard extends StatelessWidget {
               width: 40,
               height: 40,
               decoration: BoxDecoration(
-                color: _statusColor.withOpacity(0.2),
+                color: _statusColor.withValues(alpha: 0.2),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Center(child: Icon(currentPose!.iconData, size: 22, color: _statusColor)),

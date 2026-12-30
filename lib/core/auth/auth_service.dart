@@ -1,5 +1,7 @@
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'dart:convert';
 import 'dart:io';
 import '../api/api_client.dart';
 import '../api/api_config.dart';
@@ -116,7 +118,26 @@ class AuthService {
     return registered;
   }
 
-  Future<ApiResponse<LoginResponseData>> login(String username, String password) async {
+  /// Salin foto profil dari server ke lokal (dibaca header dan halaman profil).
+  /// Akun yang belum punya foto profil memakai [activationPhoto].
+  Future<void> _syncAvatar(Uint8List? activationPhoto) async {
+    try {
+      var avatar = await _client.fetchServerAvatar();
+      if (avatar == null && activationPhoto != null) {
+        avatar = base64Encode(activationPhoto);
+        final synced = await _client.pushServerAvatar(avatar);
+        if (!synced) debugPrint('[AUTH] Foto profil aktivasi gagal dikirim ke server');
+      }
+      await UserDatabase.updateAvatar(avatar ?? '');
+    } catch (_) {}
+  }
+
+  /// [activationPhoto] = foto wajah depan, hanya diisi oleh alur aktivasi.
+  Future<ApiResponse<LoginResponseData>> login(
+    String username,
+    String password, {
+    Uint8List? activationPhoto,
+  }) async {
     try {
       final deviceInfo = await getDeviceInfo();
       final tenantSchema = await _client.getTenantSchema();
@@ -138,7 +159,9 @@ class AuthService {
         (data) => LoginResponseData.fromJson(data),
       );
 
-      if (apiResponse.success) {
+      // Sesi password sementara tidak disimpan: menutup aplikasi sebelum
+      // menggantinya kembali ke halaman login.
+      if (apiResponse.success && apiResponse.data?.mustChangePassword != true) {
         final data = apiResponse.data;
         if (data?.token != null) {
           await _client.saveTokens(data!.token!.accessToken, data.token!.refreshToken);
@@ -149,10 +172,7 @@ class AuthService {
           await UserDatabase.saveLoginData(raw);
         }
 
-        try {
-          final serverAvatar = await _client.fetchServerAvatar();
-          await UserDatabase.updateAvatar(serverAvatar ?? '');
-        } catch (_) {}
+        await _syncAvatar(activationPhoto);
 
         // Ambil info tenant dan simpan ke local storage
         try {
@@ -216,7 +236,14 @@ class AuthService {
     }
   }
 
-  Future<ApiResponse> register(String activationToken, String username, String password, String tenantSchema) async {
+  Future<ApiResponse<LoginResponseData>> register(
+    String activationToken,
+    String username,
+    String password,
+    String tenantSchema, {
+    String? email,
+    Uint8List? activationPhoto,
+  }) async {
     try {
       final deviceInfo = await getDeviceInfo();
       final request = RegisterRequest(
@@ -225,6 +252,7 @@ class AuthService {
         password: password,
         deviceInfo: deviceInfo,
         tenantSchema: tenantSchema,
+        email: email,
       );
 
       final response = await _client.dio.post(
@@ -248,10 +276,7 @@ class AuthService {
           await UserDatabase.saveLoginData(raw);
         }
 
-        try {
-          final serverAvatar = await _client.fetchServerAvatar();
-          await UserDatabase.updateAvatar(serverAvatar ?? '');
-        } catch (_) {}
+        await _syncAvatar(activationPhoto);
 
         // Ambil info tenant dan simpan ke local storage
         try {
@@ -403,7 +428,13 @@ class AuthService {
     }
   }
 
-  Future<ApiResponse> changePassword(String oldPassword, String newPassword) async {
+  /// [accessToken] hanya diisi saat mengganti password sementara, karena
+  /// sesinya belum disimpan.
+  Future<ApiResponse> changePassword(
+    String oldPassword,
+    String newPassword, {
+    String? accessToken,
+  }) async {
     try {
       final response = await _client.dio.post(
         AppConfig.changePassword,
@@ -411,6 +442,9 @@ class AuthService {
           'old_password': oldPassword,
           'new_password': newPassword,
         },
+        options: accessToken == null
+            ? null
+            : Options(headers: {'Authorization': 'Bearer $accessToken'}),
       );
       return ApiResponse.fromJson(response.data, null);
     } on DioException catch (e) {

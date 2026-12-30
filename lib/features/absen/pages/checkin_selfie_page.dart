@@ -4,30 +4,35 @@ import 'dart:io';
 
 import 'package:camera/camera.dart';
 import 'package:dio/dio.dart';
-import 'package:flutter/material.dart';
-import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
+import 'package:flutter/foundation.dart' show compute;
+import 'package:material_ui/material_ui.dart';
 import '../../../core/api/api_client.dart';
 import '../../../core/api/api_config.dart';
 import '../../../core/face/services/face_detector_service.dart';
+import '../../../core/face/services/face_photo.dart';
 import '../../activation/widgets/circular_face_frame.dart';
 
 /// Halaman verifikasi wajah check-in:
 /// 1. Kamera depan + deteksi wajah (ML Kit) di dalam lingkaran.
 /// 2. Wajah stabil 1.2 detik → foto diambil.
-/// 3. Foto dikirim ke /auth/face/verify untuk dicocokkan dengan FACE
-///    TEMPLATE terdaftar (server; marker template tersimpan di SQLite).
+/// 3. Server memeriksa foto dengan Garda dan memakai template lokal jika
+///    Garda tidak tersedia.
 /// 4. Sesuai → ceklis hijau "Sesuai" → otomatis kirim absen (pop → clock-in).
 /// 5. Tidak sesuai → merah + tombol Coba Lagi.
 class CheckinSelfiePage extends StatefulWidget {
   final String shiftName;
   final String locationName;
   final String workHours;
+  final bool isCheckOut;
+  final int? shiftId;
 
   const CheckinSelfiePage({
     super.key,
     required this.shiftName,
     required this.locationName,
     required this.workHours,
+    required this.isCheckOut,
+    this.shiftId,
   });
 
   @override
@@ -101,12 +106,6 @@ class _CheckinSelfiePageState extends State<CheckinSelfiePage> {
     if (_hint != value) setState(() => _hint = value);
   }
 
-  bool _isFaceInsideCircle(Face face, Size imageSize) {
-    final box = face.boundingBox;
-    final minSize = imageSize.shortestSide * 0.08;
-    return box.width > minSize && box.height > minSize;
-  }
-
   Future<void> _startImageStream() async {
     if (_isStreaming || _cameraController == null) return;
     _isStreaming = true;
@@ -130,14 +129,13 @@ class _CheckinSelfiePageState extends State<CheckinSelfiePage> {
 
           case FaceDetectionStatus.multipleFaces:
             _resetHold();
-            _setHint('Hanya satu wajah di frame');
+            _setHint('Hanya satu wajah');
             break;
 
           case FaceDetectionStatus.detected:
-            final face = result.face!;
-            if (!_isFaceInsideCircle(face, Size(image.width.toDouble(), image.height.toDouble()))) {
+            if (result.positionHint != null) {
               _resetHold();
-              _setHint('Wajah harus berada di dalam lingkaran');
+              _setHint(result.positionHint);
               break;
             }
             _goodFrameCount++;
@@ -203,20 +201,32 @@ class _CheckinSelfiePageState extends State<CheckinSelfiePage> {
 
     if (!mounted) return;
 
-    await Future.delayed(const Duration(milliseconds: 300));
     try {
       if (_cameraController == null || !_cameraController!.value.isInitialized) {
         _showNotVerified('Gagal mengambil foto, coba lagi.');
         return;
       }
       final xFile = await _cameraController!.takePicture();
-      final bytes = await File(xFile.path).readAsBytes();
-      final imageBase64 = base64Encode(bytes);
+      // Kirim seluruh frame agar tepi media tetap tersedia sebagai bukti.
+      final bytes = await xFile.readAsBytes();
+      try {
+        await File(xFile.path).delete();
+      } on FileSystemException {
+        // File ada di cache kamera dan kegagalan bersih-bersih tidak membatalkan selfie.
+      }
+      final imageBase64 = base64Encode(
+        await compute(prepareAttendancePhoto, bytes) ?? bytes,
+      );
+      final shiftId = widget.shiftId;
 
       // Verifikasi wajah terhadap FACE TEMPLATE terdaftar.
       final response = await ApiClient.instance.dio.post(
         AppConfig.faceVerify,
-        data: {'image_base64': imageBase64},
+        data: {
+          'image_base64': imageBase64,
+          'attendance_action': widget.isCheckOut ? 'check_out' : 'check_in',
+          if (shiftId != null && shiftId > 0) 'shift_id': shiftId,
+        },
       );
       final body = response.data;
       final data = body is Map ? body['data'] : null;
@@ -228,17 +238,30 @@ class _CheckinSelfiePageState extends State<CheckinSelfiePage> {
         setState(() => _state = _SelfieState.verified);
         // Ceklis hijau "Sesuai" → langsung kirim absen: foto dikembalikan ke
         // pemanggil (home) yang langsung memanggil clock-in.
-        await Future.delayed(const Duration(milliseconds: 1200));
+        await Future.delayed(const Duration(milliseconds: 500));
         if (mounted) {
           Navigator.pop(context, 'data:image/jpeg;base64,$imageBase64');
         }
       } else {
-        _showNotVerified('Wajah TIDAK sesuai dengan template yang terdaftar.');
+        final message = body is Map ? body['message'] : null;
+        _showNotVerified(message is String && message.isNotEmpty
+            ? message
+            : 'Wajah tidak cocok dengan data aktivasi.');
       }
     } catch (e) {
       String msg = 'Verifikasi wajah gagal';
       if (e is DioException) {
         final data = e.response?.data;
+        final details = data is Map ? data['errors'] : null;
+        if (details is Map && details['reason'] == 'face_spoof') {
+          final reference = details['anomaly_id'];
+          final message = data['message'] as String? ??
+              'Absensi ditolak. Ambil ulang selfie wajah asli dari kamera.';
+          _showNotVerified(reference is String
+              ? '$message\nReferensi: $reference'
+              : message);
+          return;
+        }
         if (data is Map && data['message'] != null) {
           msg = data['message'].toString();
         } else if (e.message != null && e.message!.isNotEmpty) {

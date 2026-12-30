@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/material.dart';
-import 'package:flutter/gestures.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:device_info_plus/device_info_plus.dart';
@@ -15,6 +14,8 @@ import '../../core/routes/app_routes.dart';
 import '../../core/auth/auth_service.dart';
 import '../../core/storage/tenant_storage.dart';
 import 'forgot_password_page.dart';
+import 'new_password_page.dart';
+import 'login_grid_background.dart';
 import 'terms_of_service_sheet.dart';
 import 'privacy_policy_sheet.dart';
 
@@ -91,7 +92,21 @@ class _LoginPageState extends State<LoginPage> {
 
     setState(() => _isLoading = false);
 
-    if (response.success) {
+    final session = response.data;
+    if (response.success && session != null && session.mustChangePassword) {
+      final temporaryPassword = _passwordController.text;
+      _passwordController.clear();
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => NewPasswordPage(
+            username: _usernameController.text.trim(),
+            temporaryPassword: temporaryPassword,
+            accessToken: session.token?.accessToken ?? '',
+          ),
+        ),
+      );
+    } else if (response.success) {
       Navigator.pushReplacementNamed(context, AppRoutes.main, arguments: {'fromLogin': true});
     } else {
       _showErrorSnackBar(response.message);
@@ -152,213 +167,220 @@ class _LoginPageState extends State<LoginPage> {
   @override
   Widget build(BuildContext context) {
     final hasTenant = _tenantName != null && _tenantName!.isNotEmpty;
+    final legalLinkStyle = TextButton.styleFrom(
+      foregroundColor: AppColors.accent,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      textStyle: Theme.of(context).textTheme.labelMedium?.copyWith(
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+      ),
+    );
 
     return Scaffold(
-      body: SafeArea(
-        child: Stack(
-          children: [
-            // ── Main Form Content ──
-            LayoutBuilder(
-              builder: (context, constraints) {
-                return SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(horizontal: 28),
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                    child: IntrinsicHeight(
-                      child: Form(
-                        key: _formKey,
-                        child: Column(
-                          children: [
-                            const Spacer(flex: 2),
-                            _buildLogo(),
-                            const SizedBox(height: 8),
-                            Text(
-                              'Employee Self-Service',
-                              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+      body: LoginGridBackground(
+        child: SafeArea(
+          child: Stack(
+            children: [
+              // ── Main Form Content ──
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  return SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(horizontal: 28),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                      child: IntrinsicHeight(
+                        child: Form(
+                          key: _formKey,
+                          child: Column(
+                            children: [
+                              const Spacer(flex: 2),
+                              _buildLogo(),
+                              const SizedBox(height: 8),
+                              Text(
+                                'Employee Self-Service',
+                                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                      color: AppColors.textHint,
+                                      letterSpacing: 0.5,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                              ),
+                              const SizedBox(height: 28),
+                              CustomTextField(
+                                controller: _usernameController,
+                                hint: 'ID karyawan, No. HP, atau email',
+                                prefixIcon: Icons.person_outline,
+                                validator: (value) {
+                                  if (value == null || value.trim().isEmpty) {
+                                    return 'Isi ID karyawan, No. HP, atau email';
+                                  }
+                                  return null;
+                                },
+                              ),
+                              const SizedBox(height: 12),
+                              CustomTextField(
+                                controller: _passwordController,
+                                hint: 'Password',
+                                prefixIcon: Icons.lock_outline,
+                                obscureText: _obscurePassword,
+                                suffixIcon: IconButton(
+                                  icon: Icon(
+                                    _obscurePassword
+                                        ? Icons.visibility_off_outlined
+                                        : Icons.visibility_outlined,
                                     color: AppColors.textHint,
-                                    letterSpacing: 0.5,
-                                    fontWeight: FontWeight.w500,
+                                    size: 18,
                                   ),
-                            ),
-                            const SizedBox(height: 28),
-                            CustomTextField(
-                              controller: _usernameController,
-                              hint: 'Username',
-                              prefixIcon: Icons.person_outline,
-                              validator: (value) {
-                                if (value == null || value.isEmpty) {
-                                  return 'Username tidak boleh kosong';
-                                }
-                                return null;
-                              },
-                            ),
-                            const SizedBox(height: 12),
-                            CustomTextField(
-                              controller: _passwordController,
-                              hint: 'Password',
-                              prefixIcon: Icons.lock_outline,
-                              obscureText: _obscurePassword,
-                              suffixIcon: IconButton(
-                                icon: Icon(
-                                  _obscurePassword
-                                      ? Icons.visibility_off_outlined
-                                      : Icons.visibility_outlined,
-                                  color: AppColors.textHint,
-                                  size: 18,
-                                ),
-                                onPressed: () {
-                                  setState(() => _obscurePassword = !_obscurePassword);
-                                },
-                              ),
-                              validator: (value) {
-                                if (value == null || value.isEmpty) {
-                                  return 'Password tidak boleh kosong';
-                                }
-                                return null;
-                              },
-                            ),
-                            const SizedBox(height: 6),
-                            Align(
-                              alignment: Alignment.centerRight,
-                              child: TextButton(
-                                onPressed: () {
-                                  Navigator.push(context, MaterialPageRoute(builder: (_) => const ForgotPasswordPage()));
-                                },
-                                style: TextButton.styleFrom(
-                                  padding: EdgeInsets.zero,
-                                  minimumSize: Size.zero,
-                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                ),
-                                child: const Text(
-                                  'Lupa Password?',
-                                  style: TextStyle(
-                                    color: AppColors.accent,
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 16),
-                            CustomButton(
-                              text: 'Masuk',
-                              isLoading: _isLoading,
-                              onPressed: _handleLogin,
-                            ),
-                            const SizedBox(height: 12),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Text(
-                                  'Belum punya akun? ',
-                                  style: Theme.of(context).textTheme.bodyMedium,
-                                ),
-                                GestureDetector(
-                                  onTap: () {
-                                    Navigator.pushNamed(context, AppRoutes.activation);
+                                  onPressed: () {
+                                    setState(() => _obscurePassword = !_obscurePassword);
                                   },
+                                ),
+                                validator: (value) {
+                                  if (value == null || value.isEmpty) {
+                                    return 'Password tidak boleh kosong';
+                                  }
+                                  return null;
+                                },
+                              ),
+                              const SizedBox(height: 6),
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: TextButton(
+                                  onPressed: () {
+                                    Navigator.push(context, MaterialPageRoute(builder: (_) => const ForgotPasswordPage()));
+                                  },
+                                  style: TextButton.styleFrom(
+                                    padding: EdgeInsets.zero,
+                                    minimumSize: Size.zero,
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  ),
                                   child: const Text(
-                                    'Aktivasi Akun',
+                                    'Lupa Password?',
                                     style: TextStyle(
                                       color: AppColors.accent,
-                                      fontWeight: FontWeight.w600,
                                       fontSize: 12,
                                     ),
                                   ),
                                 ),
-                              ],
-                            ),
-                            const Spacer(flex: 1),
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 12),
-                              child: RichText(
-                                textAlign: TextAlign.center,
-                                text: TextSpan(
-                                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                                        fontSize: 11,
-                                        height: 1.5,
+                              ),
+                              const SizedBox(height: 16),
+                              CustomButton(
+                                text: 'Masuk',
+                                isLoading: _isLoading,
+                                onPressed: _handleLogin,
+                              ),
+                              const SizedBox(height: 12),
+                              Wrap(
+                                alignment: WrapAlignment.center,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                spacing: 4,
+                                children: [
+                                  Text(
+                                    'Belum punya akun?',
+                                    style: Theme.of(context).textTheme.bodyMedium,
+                                  ),
+                                  GestureDetector(
+                                    onTap: () {
+                                      Navigator.pushNamed(context, AppRoutes.activation);
+                                    },
+                                    child: const Text(
+                                      'Aktivasi Akun',
+                                      style: TextStyle(
+                                        color: AppColors.accent,
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 12,
                                       ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const Spacer(flex: 1),
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 12),
+                                child: Column(
                                   children: [
-                                    const TextSpan(text: 'Dengan masuk, Anda menyetujui '),
-                                    TextSpan(
-                                      text: 'Ketentuan Layanan',
-                                      style: const TextStyle(
-                                        color: AppColors.accent,
-                                        fontWeight: FontWeight.w500,
-                                        decoration: TextDecoration.underline,
-                                      ),
-                                      recognizer: TapGestureRecognizer()..onTap = () => TermsOfServiceSheet.show(context),
+                                    Text(
+                                      'Dengan masuk, Anda menyetujui ketentuan penggunaan.',
+                                      textAlign: TextAlign.center,
+                                      style: Theme.of(context).textTheme.bodySmall
+                                          ?.copyWith(color: AppColors.textSecondary),
                                     ),
-                                    const TextSpan(text: ' dan '),
-                                    TextSpan(
-                                      text: 'Kebijakan Privasi',
-                                      style: const TextStyle(
-                                        color: AppColors.accent,
-                                        fontWeight: FontWeight.w500,
-                                        decoration: TextDecoration.underline,
-                                      ),
-                                      recognizer: TapGestureRecognizer()..onTap = () => PrivacyPolicySheet.show(context),
+                                    Wrap(
+                                      alignment: WrapAlignment.center,
+                                      children: [
+                                        TextButton(
+                                          style: legalLinkStyle,
+                                          onPressed: () =>
+                                              TermsOfServiceSheet.show(context),
+                                          child: const Text(TermsOfServiceSheet.title),
+                                        ),
+                                        TextButton(
+                                          style: legalLinkStyle,
+                                          onPressed: () =>
+                                              PrivacyPolicySheet.show(context),
+                                          child: const Text(PrivacyPolicySheet.title),
+                                        ),
+                                      ],
                                     ),
-                                    const TextSpan(text: ' ANVIEO.'),
                                   ],
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                );
-              },
-            ),
+                  );
+                },
+              ),
 
-            // ── Top-left Tenant Badge ──
-            if (hasTenant)
-              Positioned(
-                top: 12,
-                left: 16,
-                child: GestureDetector(
-                  onTap: _showInfoSheet,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: AppColors.surface,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: AppColors.border),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.04),
-                          blurRadius: 8,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.business_rounded, size: 13, color: AppColors.accent),
-                        const SizedBox(width: 5),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 160),
-                          child: Text(
-                            _tenantName!,
-                            style: const TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.textPrimary,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+              // ── Top-left Tenant Badge ──
+              if (hasTenant)
+                Positioned(
+                  top: 12,
+                  left: 16,
+                  child: GestureDetector(
+                    onTap: _showInfoSheet,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: AppColors.surface,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: AppColors.border),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.04),
+                            blurRadius: 8,
+                            offset: const Offset(0, 2),
                           ),
-                        ),
-                        const SizedBox(width: 3),
-                        const Icon(Icons.info_outline_rounded, size: 12, color: AppColors.textHint),
-                      ],
+                        ],
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.business_rounded, size: 13, color: AppColors.accent),
+                          const SizedBox(width: 5),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 160),
+                            child: Text(
+                              _tenantName!,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.textPrimary,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 3),
+                          const Icon(Icons.info_outline_rounded, size: 12, color: AppColors.textHint),
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
