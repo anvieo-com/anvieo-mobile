@@ -22,7 +22,6 @@ class CutiListPage extends StatefulWidget {
 
 class _CutiListPageState extends State<CutiListPage> with SingleTickerProviderStateMixin {
   late final _tabs = TabController(length: 2, vsync: this);
-  int _year = DateTime.now().year;
 
   @override
   void dispose() {
@@ -64,11 +63,7 @@ class _CutiListPageState extends State<CutiListPage> with SingleTickerProviderSt
       body: TabBarView(
         controller: _tabs,
         children: [
-          _LeaveTypeList(
-            year: _year,
-            onYearChanged: (year) => setState(() => _year = year),
-            onSelected: _request,
-          ),
+          _LeaveTypeList(onSelected: _request),
           RequestList(
             icon: _leaveIcon,
             color: _leaveColor,
@@ -107,12 +102,10 @@ class _CutiListPageState extends State<CutiListPage> with SingleTickerProviderSt
   }
 }
 
-/// Semua jenis cuti yang aktif di portal beserta sisa kuota karyawan.
+/// Jenis cuti yang menjadi hak karyawan beserta sisa kuotanya tahun ini.
 class _LeaveTypeList extends StatefulWidget {
-  const _LeaveTypeList({required this.year, required this.onYearChanged, required this.onSelected});
+  const _LeaveTypeList({required this.onSelected});
 
-  final int year;
-  final ValueChanged<int> onYearChanged;
   final ValueChanged<LeaveQuota> onSelected;
 
   @override
@@ -130,22 +123,15 @@ class _LeaveTypeListState extends State<_LeaveTypeList> {
     _load();
   }
 
-  @override
-  void didUpdateWidget(_LeaveTypeList old) {
-    super.didUpdateWidget(old);
-    if (old.year != widget.year) _reload();
-  }
-
   void _reload() {
     setState(() => _isLoading = true);
     _load();
   }
 
   Future<void> _load() async {
-    final year = widget.year;
+    final year = DateTime.now().year;
     final result = await pengajuanService.getLeaveTypes(year: year);
-    // Jawaban untuk tahun yang sudah diganti diabaikan.
-    if (!mounted || year != widget.year) return;
+    if (!mounted) return;
     final data = result.data;
     setState(() {
       _isLoading = false;
@@ -164,38 +150,6 @@ class _LeaveTypeListState extends State<_LeaveTypeList> {
 
   @override
   Widget build(BuildContext context) {
-    final thisYear = DateTime.now().year;
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-          child: SizedBox(
-            width: double.infinity,
-            child: SegmentedButton<int>(
-              showSelectedIcon: false,
-              style: SegmentedButton.styleFrom(
-                backgroundColor: AppColors.surface,
-                foregroundColor: AppColors.textSecondary,
-                selectedBackgroundColor: AppColors.primary,
-                selectedForegroundColor: Colors.white,
-                side: const BorderSide(color: AppColors.border),
-                textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-              ),
-              segments: [
-                for (final year in [thisYear, thisYear + 1])
-                  ButtonSegment(value: year, label: Text('Kuota $year')),
-              ],
-              selected: {widget.year},
-              onSelectionChanged: (years) => widget.onYearChanged(years.first),
-            ),
-          ),
-        ),
-        Expanded(child: _content()),
-      ],
-    );
-  }
-
-  Widget _content() {
     if (_isLoading) {
       return const Center(child: CircularProgressIndicator(color: AppColors.primary));
     }
@@ -299,20 +253,26 @@ class _LeaveTypeCard extends StatelessWidget {
                     const Icon(Icons.chevron_right_rounded, size: 20, color: AppColors.textHint),
                   ] else
                     Text(
-                      quota.isUnset ? 'Belum diatur' : 'Habis',
+                      quota.blockedReason != null
+                          ? 'Belum bisa'
+                          : quota.isUnset
+                          ? 'Belum diatur'
+                          : 'Habis',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
-                        color: quota.isUnset ? AppColors.textSecondary : AppColors.error,
+                        color: quota.isUnset || quota.blockedReason != null
+                            ? AppColors.textSecondary
+                            : AppColors.error,
                       ),
                     ),
                 ],
               ),
               const SizedBox(height: 12),
-              if (quota.isUnset)
-                const Text(
-                  'Kuotanya belum diisi HR, jadi belum bisa diajukan.',
-                  style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+              if (quota.isUnset || quota.blockedReason != null)
+                Text(
+                  quota.blockedReason ?? 'Kuotanya belum diisi HR, jadi belum bisa diajukan.',
+                  style: const TextStyle(fontSize: 12, color: AppColors.textSecondary, height: 1.4),
                 )
               else ...[
                 ClipRRect(

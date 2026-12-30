@@ -134,6 +134,9 @@ class LeaveQuota {
   final int pending;
   final int remaining;
 
+  /// Data karyawan yang harus dilengkapi HR dulu sebelum jenis ini bisa diajukan.
+  final String? blockedReason;
+
   const LeaveQuota({
     required this.name,
     this.description,
@@ -143,6 +146,7 @@ class LeaveQuota {
     required this.used,
     required this.pending,
     required this.remaining,
+    this.blockedReason,
   });
 
   factory LeaveQuota.fromJson(Map<String, dynamic> json, {required int year}) {
@@ -156,10 +160,11 @@ class LeaveQuota {
       used: days('used_days'),
       pending: days('pending_days'),
       remaining: days('remaining_days'),
+      blockedReason: json['blocked_reason']?.toString(),
     );
   }
 
   /// HR belum mengisi jumlah harinya di portal.
   bool get isUnset => total <= 0;
-  bool get canRequest => remaining > 0;
+  bool get canRequest => remaining > 0 && blockedReason == null;
 }

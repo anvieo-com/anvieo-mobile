@@ -33,6 +33,7 @@ class _Api implements HttpClientAdapter {
       return _reply(200, 'ok', [
         {'id': 9, 'name': 'Cuti Tanpa Gaji', 'is_paid': false, 'total_days': 0, 'used_days': 0, 'pending_days': 0, 'remaining_days': 0},
         {'id': 4, 'name': 'Cuti Menikah', 'is_paid': true, 'total_days': 3, 'used_days': 3, 'pending_days': 0, 'remaining_days': 0},
+        {'id': 3, 'name': 'Cuti Melahirkan', 'is_paid': true, 'total_days': 90, 'used_days': 0, 'pending_days': 0, 'remaining_days': 90, 'blocked_reason': 'Jenis kelamin Anda belum diisi di data karyawan. Hubungi HR.'},
         {..._annual, 'year': options.queryParameters['year']},
       ]);
     }
@@ -116,15 +117,18 @@ void main() {
 
     await tester.tap(find.text('Cuti Menikah'));
     await tester.tap(find.text('Cuti Tanpa Gaji'));
+    expect(find.text('Belum bisa'), findsOneWidget);
+    expect(find.text('Jenis kelamin Anda belum diisi di data karyawan. Hubungi HR.'), findsOneWidget);
+    await tester.tap(find.text('Cuti Melahirkan'));
     await settle(tester);
     expect(find.byType(LeaveFormPage), findsNothing);
   });
 
-  testWidgets('pilih tahun dan jenis, isi formulir, lalu terkirim', (tester) async {
+  testWidgets('pilih jenis tahun ini, isi formulir, lalu terkirim', (tester) async {
     await open(tester, const CutiListPage());
-    await tester.tap(find.text('Kuota $_nextYear'));
-    await settle(tester);
-    expect(api.requests.last.queryParameters['year'], _nextYear);
+    final now = DateTime.now();
+    expect(find.textContaining('$_nextYear'), findsNothing);
+    expect(api.requests.last.queryParameters['year'], now.year);
     await tester.tap(find.text('Cuti Tahunan'));
     await settle(tester);
 
@@ -134,7 +138,6 @@ void main() {
     expect(find.text('Isi alasan pengajuan'), findsOneWidget);
     expect(sent(), isEmpty);
 
-    // Kalender dibuka di tahun kuota, bukan bulan berjalan.
     await pickDate(tester, 0, 11);
     await pickDate(tester, 1, 13);
     expect(find.text('Lama cuti 3 hari kerja. Sisa kuota setelah ini 2 hari.'), findsOneWidget);
@@ -143,8 +146,9 @@ void main() {
     await settle(tester);
     final body = sent().single.data as Map;
     expect(body['leave_type'], 'Cuti Tahunan');
-    expect(body['start_date'], '$_nextYear-01-11');
-    expect(body['end_date'], '$_nextYear-01-13');
+    final month = '${now.year}-${now.month.toString().padLeft(2, '0')}';
+    expect(body['start_date'], '$month-11');
+    expect(body['end_date'], '$month-13');
 
     await settle(tester);
     expect(find.text('Acara keluarga'), findsOneWidget, reason: 'tab Pengajuan Saya dibuka dan dimuat');
