@@ -11,7 +11,7 @@ class PengajuanService {
       final response = await _client.dio.get(AppConfig.pengajuanSummary);
       return ApiResponse.fromJson(response.data, null);
     } on DioException catch (e) {
-      return ApiResponse(success: false, code: e.response?.statusCode ?? 500, message: e.message ?? 'Error');
+      return ApiResponse.fromDioError(e);
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }
@@ -38,7 +38,7 @@ class PengajuanService {
       );
       return ApiResponse.fromJson(response.data, null);
     } on DioException catch (e) {
-      return ApiResponse(success: false, code: e.response?.statusCode ?? 500, message: e.message ?? 'Error');
+      return ApiResponse.fromDioError(e);
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }
@@ -57,7 +57,7 @@ class PengajuanService {
       );
       return ApiResponse.fromJson(response.data, null);
     } on DioException catch (e) {
-      return ApiResponse(success: false, code: e.response?.statusCode ?? 500, message: e.message ?? 'Error');
+      return ApiResponse.fromDioError(e);
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }
@@ -89,7 +89,7 @@ class PengajuanService {
       final response = await _client.dio.post(AppConfig.pengajuanIjin, data: data);
       return ApiResponse.fromJson(response.data, null);
     } on DioException catch (e) {
-      return ApiResponse(success: false, code: e.response?.statusCode ?? 500, message: e.message ?? 'Error');
+      return ApiResponse.fromDioError(e);
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }
@@ -120,7 +120,7 @@ class PengajuanService {
       final response = await _client.dio.put('${AppConfig.pengajuanIjin}/$id', data: data);
       return ApiResponse.fromJson(response.data, null);
     } on DioException catch (e) {
-      return ApiResponse(success: false, code: e.response?.statusCode ?? 500, message: e.message ?? 'Error');
+      return ApiResponse.fromDioError(e);
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }
@@ -131,7 +131,7 @@ class PengajuanService {
       final response = await _client.dio.delete('${AppConfig.pengajuanIjin}/$id');
       return ApiResponse.fromJson(response.data, null);
     } on DioException catch (e) {
-      return ApiResponse(success: false, code: e.response?.statusCode ?? 500, message: e.message ?? 'Error');
+      return ApiResponse.fromDioError(e);
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }
@@ -155,7 +155,7 @@ class PengajuanService {
       final response = await _client.dio.post(AppConfig.pengajuanCuti, data: data);
       return ApiResponse.fromJson(response.data, null);
     } on DioException catch (e) {
-      return ApiResponse(success: false, code: e.response?.statusCode ?? 500, message: e.message ?? 'Error');
+      return ApiResponse.fromDioError(e);
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }
@@ -178,7 +178,7 @@ class PengajuanService {
       final response = await _client.dio.put('${AppConfig.pengajuanCuti}/$id', data: data);
       return ApiResponse.fromJson(response.data, null);
     } on DioException catch (e) {
-      return ApiResponse(success: false, code: e.response?.statusCode ?? 500, message: e.message ?? 'Error');
+      return ApiResponse.fromDioError(e);
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }
@@ -189,7 +189,7 @@ class PengajuanService {
       final response = await _client.dio.delete('${AppConfig.pengajuanCuti}/$id');
       return ApiResponse.fromJson(response.data, null);
     } on DioException catch (e) {
-      return ApiResponse(success: false, code: e.response?.statusCode ?? 500, message: e.message ?? 'Error');
+      return ApiResponse.fromDioError(e);
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }
@@ -200,7 +200,7 @@ class PengajuanService {
       final response = await _client.dio.get(AppConfig.pengajuanMasterTipeCuti);
       return ApiResponse.fromJson(response.data, null);
     } on DioException catch (e) {
-      return ApiResponse(success: false, code: e.response?.statusCode ?? 500, message: e.message ?? 'Error');
+      return ApiResponse.fromDioError(e);
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }
@@ -211,7 +211,7 @@ class PengajuanService {
       final response = await _client.dio.get(AppConfig.pengajuanMasterTipeIjin);
       return ApiResponse.fromJson(response.data, null);
     } on DioException catch (e) {
-      return ApiResponse(success: false, code: e.response?.statusCode ?? 500, message: e.message ?? 'Error');
+      return ApiResponse.fromDioError(e);
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }
@@ -227,7 +227,7 @@ class PengajuanService {
       );
       return ApiResponse.fromJson(response.data, null);
     } on DioException catch (e) {
-      return ApiResponse(success: false, code: e.response?.statusCode ?? 500, message: e.message ?? 'Error');
+      return ApiResponse.fromDioError(e);
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }

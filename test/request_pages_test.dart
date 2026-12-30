@@ -200,6 +200,51 @@ void main() {
     expect(find.text('83,4'), findsOneWidget);
   });
 
+  testWidgets('pilihan jenis ijin mengikuti master portal', (tester) async {
+    var types = <Map<String, Object?>>[
+      {'id': 1, 'code': 'pulang_awal', 'name': 'Pulang Awal', 'requires_photo': false},
+      {'id': 2, 'code': 'nikah', 'name': 'Menikah', 'requires_photo': true},
+    ];
+    api.answer = (options) => options.path.contains('tipe') ? types : _permits;
+    await open(tester, const PengajuanFormPage(type: 'Ijin'));
+    await tester.tap(find.text('Pilih jenis'));
+    await settle(tester);
+    expect(find.text('Pulang Awal'), findsOneWidget);
+    expect(find.text('Menikah'), findsOneWidget);
+    expect(find.text('Wajib foto bukti'), findsOneWidget);
+    expect(find.text('Terlambat'), findsNothing);
+
+    await tester.tap(find.text('Pulang Awal'));
+    await settle(tester);
+    expect(find.text('15:00'), findsOneWidget);
+
+    // Jenis dihapus dari master: halaman yang dibuka lagi tidak menampilkannya.
+    types = [types.last];
+    await tester.pumpWidget(const SizedBox());
+    await open(tester, const PengajuanFormPage(type: 'Ijin'));
+    await tester.tap(find.text('Pilih jenis'));
+    await settle(tester);
+    expect(find.text('Pulang Awal'), findsNothing);
+    expect(find.text('Menikah'), findsOneWidget);
+  });
+
+  testWidgets('master kosong atau gagal tidak diganti daftar bawaan', (tester) async {
+    await open(tester, const PengajuanFormPage(type: 'Ijin'));
+    expect(find.text('Belum ada jenis ijin yang aktif. Hubungi HR.'), findsOneWidget);
+    await tester.tap(find.text('Pilih jenis'), warnIfMissed: false);
+    await settle(tester);
+    expect(find.text('Pilih Jenis Ijin'), findsNothing);
+
+    api.answer = (_) => const [
+          {'id': 1, 'code': 'lainnya', 'name': 'Lainnya', 'requires_photo': false},
+        ];
+    await tester.tap(find.text('Coba lagi'));
+    await settle(tester);
+    await tester.tap(find.text('Pilih jenis'));
+    await settle(tester);
+    expect(find.text('Lainnya'), findsOneWidget);
+  });
+
   for (final (name, page) in <(String, Widget)>[
     ('ijin', const IjinListPage()),
     ('dinas', _trip),

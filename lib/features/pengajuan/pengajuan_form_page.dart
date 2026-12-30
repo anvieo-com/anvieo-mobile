@@ -43,26 +43,28 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
   bool get _fixedEvidenceType =>
       widget.type == 'Sakit' || widget.type == 'Dinas' || widget.type == 'Lembur';
 
-  /// Jenis dari master API yang menandai requires_photo juga ikut
-  /// mewajibkan foto bukti (mis. Sakit/Dinas/Lembur lewat menu Ijin).
+  /// Pilihan jenis ijin hanya dari master di portal (Human Resource > Cuti & Perizinan > Tipe
+  /// Izin), termasuk jenis mana yang mewajibkan foto bukti.
   final Map<String, bool> _masterRequiresPhoto = {};
+  final Map<String, String> _masterCodes = {};
   List<String> _masterTypes = const [];
+  bool _typesLoading = false;
+  String? _typesError;
   bool get _needsEvidence =>
       _fixedEvidenceType ||
       (_selectedType != null && (_masterRequiresPhoto[_selectedType] ?? false));
 
-  static const _ijinTypes = ['Late', 'Early Out', 'Personal', 'Keluar'];
   static const _cutiTypes = ['Annual', 'Sick', 'Maternity', 'Paternity', 'Personal'];
 
-  /// Jam default per jenis: dari jam berapa sampai jam berapa.
+  /// Jam usulan menurut kode jenis di master; jenis lain memakai 08:00–17:00.
   static const _defaultTimes = <String, List<String>>{
-    'Late': ['08:00', '17:00'],
-    'Early Out': ['08:00', '15:00'],
-    'Personal': ['08:00', '12:00'],
-    'Keluar': ['08:00', '12:00'],
-    'Sakit': ['08:00', '17:00'],
-    'Dinas': ['08:00', '17:00'],
-    'Lembur': ['17:00', '20:00'],
+    'early_out': ['08:00', '15:00'],
+    'pulang_awal': ['08:00', '15:00'],
+    'personal': ['08:00', '12:00'],
+    'keperluan_pribadi': ['08:00', '12:00'],
+    'keluar': ['08:00', '12:00'],
+    'keluar_kantor': ['08:00', '12:00'],
+    'lembur': ['17:00', '20:00'],
   };
 
   Uint8List? _photoBytes;
@@ -134,39 +136,51 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
     super.dispose();
   }
 
-  String _typeLabel(String code) => _isCuti ? leaveTypeLabel(code) : permissionTypeLabel(code);
+  /// Nama dari master ditulis apa adanya supaya sama dengan di portal.
+  String _typeLabel(String code) => _isCuti
+      ? leaveTypeLabel(code)
+      : _masterTypes.contains(code)
+          ? code
+          : permissionTypeLabel(code);
 
   String _formatDate(DateTime d) =>
       '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
-  List<String> get _currentTypes {
-    if (_isCuti) return _cutiTypes;
-    return _masterTypes.isNotEmpty ? _masterTypes : _ijinTypes;
-  }
+  List<String> get _currentTypes => _isCuti ? _cutiTypes : _masterTypes;
 
   void _applyTimeDefaults() {
     if (_startTimeController.text.isNotEmpty && _endTimeController.text.isNotEmpty) return;
-    final defaults = _defaultTimes[_selectedType] ?? ['08:00', '17:00'];
+    final code = _masterCodes[_selectedType] ?? _selectedType?.toLowerCase();
+    final defaults = _defaultTimes[code] ?? ['08:00', '17:00'];
     _startTimeController.text = defaults[0];
     _endTimeController.text = defaults[1];
   }
 
   Future<void> _loadMasterTypes() async {
-    final result = await pengajuanService.getListTipeIjin();
-    if (!mounted || !result.success || result.data == null) return;
-    final raw = (result.data as List<dynamic>? ?? [])
-        .whereType<Map<String, dynamic>>()
-        .toList();
-    final names = raw
-        .map((e) => e['name']?.toString())
-        .whereType<String>()
-        .toList();
-    if (!mounted || names.isEmpty) return;
     setState(() {
-      _masterTypes = names;
-      for (final item in raw) {
-        _masterRequiresPhoto[item['name']?.toString() ?? ''] = item['requires_photo'] == true;
+      _typesLoading = true;
+      _typesError = null;
+    });
+    final result = await pengajuanService.getListTipeIjin();
+    if (!mounted) return;
+    final data = result.data;
+    setState(() {
+      _typesLoading = false;
+      if (!result.success || data is! List) {
+        _typesError = result.message.isEmpty ? 'Jenis ijin gagal dimuat.' : result.message;
+        return;
       }
+      _masterRequiresPhoto.clear();
+      _masterCodes.clear();
+      for (final item in data.whereType<Map<String, dynamic>>()) {
+        final name = item['name']?.toString() ?? '';
+        if (name.isEmpty) continue;
+        _masterRequiresPhoto[name] = item['requires_photo'] == true;
+        _masterCodes[name] = item['code']?.toString().toLowerCase() ?? '';
+      }
+      _masterTypes = _masterRequiresPhoto.keys.toList();
+      // Jenis yang dipilih bisa saja baru dihapus dari master.
+      if (!_isEdit && !_masterTypes.contains(_selectedType)) _selectedType = null;
     });
     if (_needsEvidence && _position == null && _locationError == null) _capturePosition();
   }
@@ -523,13 +537,33 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
   /// Ketuk untuk memilih jenis. Dinas, Sakit, dan Lembur jenisnya sudah terkunci
   /// oleh menu yang dibuka.
   Widget _buildTypeField() {
-    return _PickerField(
+    final noChoices = _isIjin && _masterTypes.isEmpty;
+    final field = _PickerField(
       label: _isCuti ? 'Jenis Cuti' : 'Jenis Pengajuan',
-      hint: 'Pilih jenis',
+      hint: noChoices && _typesLoading ? 'Memuat jenis...' : 'Pilih jenis',
       icon: _isCuti ? Icons.event_busy_rounded : _typeIcon(widget.type),
       text: _selectedType == null ? '' : _typeLabel(_selectedType!),
-      onTap: _fixedEvidenceType ? null : _openTypeSelector,
-      validator: () => _selectedType == null ? 'Pilih jenis pengajuan' : null,
+      onTap: _fixedEvidenceType || noChoices ? null : _openTypeSelector,
+      validator: () => _selectedType == null && !noChoices ? 'Pilih jenis pengajuan' : null,
+    );
+    if (!noChoices || _typesLoading) return field;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        field,
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                _typesError ?? 'Belum ada jenis ijin yang aktif. Hubungi HR.',
+                style: const TextStyle(fontSize: 12, color: AppColors.error),
+              ),
+            ),
+            TextButton(onPressed: _loadMasterTypes, child: const Text('Coba lagi')),
+          ],
+        ),
+      ],
     );
   }
 
@@ -730,6 +764,12 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
+    if (_selectedType == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Jenis ijin belum bisa dipilih. Muat ulang daftarnya dulu.'), backgroundColor: AppColors.error),
+      );
+      return;
+    }
     if (_isCuti) {
       if (_quotaExhausted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -826,6 +866,8 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(result.message), backgroundColor: AppColors.error),
         );
+        // Ditolak karena master baru saja berubah: ambil pilihan terbaru.
+        if (_isIjin && result.code == 422) _loadMasterTypes();
       }
     } catch (e) {
       if (!mounted) return;
