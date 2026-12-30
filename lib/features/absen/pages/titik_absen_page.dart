@@ -41,6 +41,10 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
   bool _isLoadingPoints = true;
   String? _pointsError;
 
+  /// Terisi selama peta satelit tampil; layar peta menutupnya saat kembali ke normal.
+  NetworkTileProvider? _satelliteTiles;
+  bool get _satellite => _satelliteTiles != null;
+
   @override
   void initState() {
     super.initState();
@@ -255,11 +259,23 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
               },
             ),
             children: [
-              TileLayer(
-                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                userAgentPackageName: 'com.envieo.ess',
-                tileProvider: _CachedTileProvider(),
-              ),
+              // Citra sama dengan peta portal. Esri tidak mengizinkan salinannya disimpan.
+              if (_satellite)
+                TileLayer(
+                  key: const ValueKey('satelit'),
+                  urlTemplate: 'https://server.arcgisonline.com/ArcGIS/rest/services/'
+                      'World_Imagery/MapServer/tile/{z}/{y}/{x}?blankTile=false',
+                  userAgentPackageName: 'com.envieo.ess',
+                  maxNativeZoom: 18,
+                  tileProvider: _satelliteTiles,
+                )
+              else
+                TileLayer(
+                  key: const ValueKey('normal'),
+                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                  userAgentPackageName: 'com.envieo.ess',
+                  tileProvider: _CachedTileProvider(),
+                ),
               CircleLayer(
                 circles: [
                   for (final point in _points)
@@ -297,10 +313,14 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
                   ],
                 ),
               SafeArea(
+                // Di atas tombol lokasi, supaya sumber peta tetap bisa dibuka.
+                minimum: const EdgeInsets.only(bottom: 110),
                 child: ExpandableAttributionLayer(
                   customButtonTooltipTextBuilder: (isExpanded) =>
                       isExpanded ? 'Sembunyikan atribusi' : 'Tampilkan atribusi',
-                  expandedBuilder: (_) => const Text('© OpenStreetMap contributors'),
+                  expandedBuilder: (_) => Text(
+                    _satellite ? 'Citra © Esri, Maxar, Earthstar Geographics' : '© OpenStreetMap contributors',
+                  ),
                 ),
               ),
             ],
@@ -328,6 +348,8 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
                     _locationInfoCard(),
                     const SizedBox(height: 6),
                     _nearestPointCard(),
+                    const SizedBox(height: 10),
+                    Align(alignment: Alignment.centerRight, child: _mapTypeButtons()),
                   ],
                 ),
               ),
@@ -343,9 +365,19 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Text(
-                      'Geser peta agar pin tepat di titik yang diinginkan',
-                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.textSecondary),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: AppColors.surface.withValues(alpha: 0.92),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        child: Text(
+                          'Geser peta agar pin tepat di titik yang diinginkan',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.textSecondary),
+                        ),
+                      ),
                     ),
                     const SizedBox(height: 8),
                     Row(
@@ -521,6 +553,45 @@ class _TitikAbsenPageState extends State<TitikAbsenPage> {
               ],
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  void _setSatellite(bool satellite) => setState(() {
+        _satelliteTiles =
+            satellite ? NetworkTileProvider(cachingProvider: const DisabledMapCachingProvider()) : null;
+      });
+
+  /// Pilihan peta normal atau satelit, cukup ikon; yang aktif berwarna.
+  Widget _mapTypeButtons() {
+    Widget button(IconData icon, String label, bool satellite) {
+      final active = _satellite == satellite;
+      return IconButton(
+        tooltip: label,
+        isSelected: active,
+        onPressed: active ? () {} : () => _setSatellite(satellite),
+        icon: Icon(icon, size: 20, color: active ? Colors.white : AppColors.textSecondary),
+        style: IconButton.styleFrom(
+          fixedSize: const Size.square(44),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          backgroundColor: active ? AppColors.primary : Colors.transparent,
+          shape: const RoundedRectangleBorder(),
+        ),
+      );
+    }
+
+    return Material(
+      color: AppColors.surface,
+      elevation: 3,
+      shadowColor: Colors.black38,
+      borderRadius: BorderRadius.circular(10),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          button(Icons.map_outlined, 'Peta normal', false),
+          button(Icons.satellite_alt_rounded, 'Peta satelit', true),
         ],
       ),
     );
