@@ -34,6 +34,8 @@ migrate_working_dir/
 /coverage/
 /.kilo/
 /.env.mobile.json
+/.env.*.json
+!/.env.*.example.json
 
 # Symbolication related
 app.*.symbols

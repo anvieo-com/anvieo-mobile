@@ -18,6 +18,7 @@ import 'new_password_page.dart';
 import 'login_grid_background.dart';
 import 'terms_of_service_sheet.dart';
 import 'privacy_policy_sheet.dart';
+import '../../core/config/flavor_config.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -134,7 +135,7 @@ class _LoginPageState extends State<LoginPage> {
         fit: BoxFit.contain,
         errorBuilder: (context, error, stackTrace) {
           return Image.asset(
-            'assets/images/logo-anvieo.png',
+            FlavorConfig.logoAsset,
             width: 140,
             height: 140,
             fit: BoxFit.contain,
@@ -144,7 +145,7 @@ class _LoginPageState extends State<LoginPage> {
     }
 
     return Image.asset(
-      'assets/images/logo-anvieo.png',
+      FlavorConfig.logoAsset,
       width: 140,
       height: 140,
       fit: BoxFit.contain,
@@ -207,11 +208,11 @@ class _LoginPageState extends State<LoginPage> {
                               const SizedBox(height: 28),
                               CustomTextField(
                                 controller: _usernameController,
-                                hint: 'ID karyawan, No. HP, atau email',
+                                hint: FlavorConfig.loginHint,
                                 prefixIcon: Icons.person_outline,
                                 validator: (value) {
                                   if (value == null || value.trim().isEmpty) {
-                                    return 'Isi ID karyawan, No. HP, atau email';
+                                    return FlavorConfig.loginEmptyError;
                                   }
                                   return null;
                                 },

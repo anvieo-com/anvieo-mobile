@@ -23,6 +23,19 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["appLabel"] = "Anvieo ESS"
+    }
+
+    flavorDimensions += "edition"
+    productFlavors {
+        create("umum") {
+            dimension = "edition"
+        }
+        create("kopel") {
+            dimension = "edition"
+            applicationId = "id.co.kbmsolutions.presensi.rendyv2"
+            manifestPlaceholders["appLabel"] = "Presensi KBM"
+        }
     }
 
     buildTypes {

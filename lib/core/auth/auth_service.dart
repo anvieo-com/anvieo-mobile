@@ -11,6 +11,7 @@ import '../database/attendance_database.dart';
 import '../face/database/face_database.dart';
 import '../services/attendance_service.dart';
 import '../storage/tenant_storage.dart';
+import '../config/flavor_config.dart';
 
 class AuthService {
   final _client = ApiClient.instance;
@@ -140,7 +141,7 @@ class AuthService {
   }) async {
     try {
       final deviceInfo = await getDeviceInfo();
-      final tenantSchema = await _client.getTenantSchema();
+      final tenantSchema = FlavorConfig.tenantSchema ?? await _client.getTenantSchema();
 
       final request = LoginRequest(
         username: username,
@@ -392,7 +393,7 @@ class AuthService {
 
   Future<ApiResponse> sendForgotPasswordOtp(String phoneNumber) async {
     try {
-      final tenantSchema = await _client.getTenantSchema();
+      final tenantSchema = FlavorConfig.tenantSchema ?? await _client.getTenantSchema();
       final response = await _client.dio.post(
         AppConfig.forgotPasswordSendOtp,
         data: {
@@ -411,7 +412,7 @@ class AuthService {
 
   Future<ApiResponse> verifyForgotPasswordOtp(String phoneNumber, String otp) async {
     try {
-      final tenantSchema = await _client.getTenantSchema();
+      final tenantSchema = FlavorConfig.tenantSchema ?? await _client.getTenantSchema();
       final response = await _client.dio.post(
         AppConfig.forgotPasswordVerifyOtp,
         data: {
