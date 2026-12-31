@@ -1,0 +1,15 @@
+# Ikon home screen untuk edisi whitelabel "kopel" (Presensi KBM).
+# Generate: dart run flutter_launcher_icons -f flutter_launcher_icons-kopel.yaml
+# Nama file "-kopel" membuat hasilnya ditulis ke android/app/src/kopel/res/,
+# jadi hanya build --flavor kopel yang memakainya; ikon edisi umum tak tersentuh.
+flutter_launcher_icons:
+  android: "launcher_icon"
+  # iOS: menghasilkan asset catalog "AppIcon-kopel" (tidak menimpa AppIcon umum);
+  # iOS melarang alpha, jadi logo dirata-ratakan di atas latar putih.
+  ios: true
+  remove_alpha_ios: true
+  background_color_ios: "#FFFFFF"
+  image_path: "assets/images/kopel-icon.png"
+  min_sdk_android: 21
+  adaptive_icon_background: "#FFFFFF"
+  adaptive_icon_foreground: "assets/images/kopel-icon.png"

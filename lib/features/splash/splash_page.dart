@@ -5,6 +5,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/routes/app_routes.dart';
 import '../../core/auth/auth_service.dart';
 import '../../core/storage/tenant_storage.dart';
+import '../../core/config/flavor_config.dart';
 
 class SplashPage extends StatefulWidget {
   const SplashPage({super.key});
@@ -67,7 +68,7 @@ class _SplashPageState extends State<SplashPage> {
                 height: 140,
                 fit: BoxFit.contain,
                 errorBuilder: (context, error, stackTrace) => Image.asset(
-                  'assets/images/logo-anvieo.png',
+                  FlavorConfig.logoAsset,
                   width: 140,
                   height: 140,
                   fit: BoxFit.contain,
@@ -75,7 +76,7 @@ class _SplashPageState extends State<SplashPage> {
               )
             else
               Image.asset(
-                'assets/images/logo-anvieo.png',
+                FlavorConfig.logoAsset,
                 width: 140,
                 height: 140,
                 fit: BoxFit.contain,
