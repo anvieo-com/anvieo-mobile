@@ -7,6 +7,7 @@ import '../profil/profil_page.dart';
 import '../home/widgets/garda_ai_sphere.dart';
 import '../ai_chat/widgets/garda_ai_chat_sheet.dart';
 import '../ai_chat/controllers/garda_ai_controller.dart';
+import '../../core/services/session_socket_service.dart';
 
 class MainPage extends StatefulWidget {
   const MainPage({super.key});
@@ -15,7 +16,7 @@ class MainPage extends StatefulWidget {
   State<MainPage> createState() => _MainPageState();
 }
 
-class _MainPageState extends State<MainPage> {
+class _MainPageState extends State<MainPage> with WidgetsBindingObserver {
   int _currentIndex = 0;
 
   final List<Widget> _pages = const [
@@ -30,10 +31,18 @@ class _MainPageState extends State<MainPage> {
   void initState() {
     super.initState();
     gardaAiController.addListener(_onGardaUpdate);
+    // Jaga koneksi notifikasi sesi: memberi tahu & mengeluarkan perangkat ini
+    // secara real-time bila akun diambil alih di perangkat lain.
+    WidgetsBinding.instance.addObserver(this);
+    SessionSocketService.instance.start();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final args = ModalRoute.of(context)?.settings.arguments as Map<String, dynamic>?;
       if (args != null && args['fromLogin'] == true) {
-        _showLoginSuccessToast();
+        _showLoginSuccessToast(
+          args['activated'] == true
+              ? 'Akun Anda sudah aktif. Selamat datang!'
+              : 'Selamat datang kembali!',
+        );
       }
     });
   }
@@ -41,25 +50,35 @@ class _MainPageState extends State<MainPage> {
   @override
   void dispose() {
     gardaAiController.removeListener(_onGardaUpdate);
+    WidgetsBinding.instance.removeObserver(this);
+    SessionSocketService.instance.stop();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Kembali ke foreground: sambungkan ulang bila koneksi sempat terputus.
+    if (state == AppLifecycleState.resumed) {
+      SessionSocketService.instance.start();
+    }
   }
 
   void _onGardaUpdate() {
     if (mounted) setState(() {});
   }
 
-  void _showLoginSuccessToast() {
+  void _showLoginSuccessToast(String message) {
     ScaffoldMessenger.of(context).hideCurrentSnackBar();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: const Row(
+        content: Row(
           children: [
-            Icon(Icons.check_circle_rounded, color: Colors.white, size: 18),
-            SizedBox(width: 8),
+            const Icon(Icons.check_circle_rounded, color: Colors.white, size: 18),
+            const SizedBox(width: 8),
             Expanded(
               child: Text(
-                'Selamat datang kembali!',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.white),
+                message,
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Colors.white),
               ),
             ),
           ],

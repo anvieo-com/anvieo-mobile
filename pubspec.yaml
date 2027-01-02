@@ -1,7 +1,7 @@
 name: anvieo_mobile
 description: "ANVIEO - Employee Self-Service Mobile App"
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.0.1+5
 
 environment:
   sdk: ^3.12.2
@@ -15,9 +15,12 @@ dependencies:
   local_auth: ^3.0.4
   flutter_svg: ^2.0.16
   camera: ^0.12.2
-  # Tahan di 0.15.x: 1.x pindah ke SwiftPM tanpa model wajah dan flag -ObjC,
-  # sehingga aplikasi crash di iPhone saat mendeteksi wajah.
-  google_mlkit_face_detection: ^0.15.1
+  # Lewat SwiftPM, model wajah tidak ikut terbawa. Runner wajib memuat sendiri
+  # ios/Runner/GoogleMVFaceDetectorResources.bundle serta linker flag -ObjC dan
+  # -all_load; tanpa itu build berhasil tetapi aplikasi crash di iPhone.
+  # Salinan 1.0.3 yang ditambal; alasannya di ANVIEO.md dalam folder itu.
+  google_mlkit_face_detection:
+    path: packages/google_mlkit_face_detection
   sqflite: ^2.4.1
   path_provider: ^2.1.6
   path: ^1.9.1
@@ -31,15 +34,20 @@ dependencies:
   shared_preferences: ^2.5.3
   network_info_plus: ^8.2.2
   connectivity_plus: ^7.3.2
+  image: ^4.9.2
   image_picker: ^1.2.3
   flutter_map: ^8.4.0
   cached_network_image: ^4.1.2
   latlong2: ^0.10.1
   geolocator: ^14.0.1
+  permission_handler: ^12.0.1
   fl_chart: ^1.2.0
   flutter_local_notifications: ^23.2.0
   flutter_timezone: ^5.1.0
   timezone: ^0.11.2
+  # Notifikasi real-time sesi (akun diambil alih di perangkat lain) via
+  # /api/v1/notifications/ws.
+  web_socket_channel: ^3.0.1
 
 dev_dependencies:
   flutter_test:

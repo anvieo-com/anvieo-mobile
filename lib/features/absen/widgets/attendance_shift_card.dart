@@ -11,7 +11,7 @@ class AttendanceShiftCard extends StatefulWidget {
   final List<AttendanceShiftModel> shifts;
   final bool isReady;
   final bool isDayOff;
-  final bool noAttendanceToday;
+  final bool loadFailed;
   final String userNik;
   final String? userLocation;
   final String? userUnitBisnis;
@@ -26,7 +26,7 @@ class AttendanceShiftCard extends StatefulWidget {
     required this.shifts,
     this.isReady = true,
     this.isDayOff = false,
-    this.noAttendanceToday = false,
+    this.loadFailed = false,
     this.userNik = '',
     this.userLocation,
     this.userUnitBisnis,
@@ -318,15 +318,7 @@ class _AttendanceShiftCardState extends State<AttendanceShiftCard> {
 
   @override
   Widget build(BuildContext context) {
-    // Kotak biru HANYA muncul jika:
-    //  - shift tersedia, DAN
-    //  - bukan hari libur, DAN
-    //  - sudah ada absen hari ini.
-    // Selain itu (tidak ada shift, hari libur, atau belum ada absen) → tampilkan
-    // kartu putih. `_buildEmptyCard` akan memilih ikon/teks sesuai konteks.
-    if (widget.isDayOff ||
-        widget.noAttendanceToday ||
-        widget.shifts.isEmpty) {
+    if (widget.isDayOff || widget.shifts.isEmpty) {
       return _buildEmptyCard();
     }
 
@@ -379,17 +371,7 @@ class _AttendanceShiftCardState extends State<AttendanceShiftCard> {
 
                 // Carousel content or Single card content
                 if (hasMultipleShifts)
-                  SizedBox(
-                    height: 80,
-                    child: PageView.builder(
-                      controller: _pageController,
-                      itemCount: widget.shifts.length,
-                      onPageChanged: (i) => setState(() => _currentPage = i),
-                      itemBuilder: (context, index) {
-                        return _buildShiftBody(widget.shifts[index]);
-                      },
-                    ),
-                  )
+                  _buildShiftCarousel()
                 else
                   _buildShiftBody(widget.shifts.first),
 
@@ -405,31 +387,64 @@ class _AttendanceShiftCardState extends State<AttendanceShiftCard> {
     );
   }
 
+  Widget _buildShiftCarousel() {
+    return Stack(
+      children: [
+        // Ukur konten tertinggi agar halaman yang digeser muat saat teks membesar.
+        for (final shift in widget.shifts)
+          Visibility(
+            visible: false,
+            maintainState: true,
+            maintainAnimation: true,
+            maintainSize: true,
+            child: _buildShiftBody(shift),
+          ),
+        Positioned.fill(
+          child: PageView.builder(
+            controller: _pageController,
+            itemCount: widget.shifts.length,
+            onPageChanged: (i) => setState(() => _currentPage = i),
+            itemBuilder: (context, index) => Align(
+              alignment: Alignment.topLeft,
+              child: _buildShiftBody(widget.shifts[index]),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildMultiShiftHeader() {
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.15),
-              borderRadius: BorderRadius.circular(5),
-            ),
-            child: Row(
-              children: [
-                const Icon(Icons.layers_rounded, color: Colors.white70, size: 11),
-                const SizedBox(width: 4),
-                Text(
-                  'Shift ${_currentPage + 1} dari ${widget.shifts.length}',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 9,
-                    fontWeight: FontWeight.w600,
+          Flexible(
+            child: Container(
+              margin: const EdgeInsets.only(right: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(5),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.layers_rounded, color: Colors.white70, size: 11),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      'Shift ${_currentPage + 1} dari ${widget.shifts.length}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 9,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           // Dot indicator
@@ -458,13 +473,13 @@ class _AttendanceShiftCardState extends State<AttendanceShiftCard> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(flex: 5, child: _buildLeftColumn(shift)),
+          Expanded(flex: 11, child: _buildLeftColumn(shift)),
           Container(
             width: 1,
             color: Colors.white.withValues(alpha: 0.16),
-            margin: const EdgeInsets.symmetric(horizontal: 10),
+            margin: const EdgeInsets.symmetric(horizontal: 8),
           ),
-          Expanded(flex: 5, child: _buildRightColumn(shift)),
+          Expanded(flex: 9, child: _buildRightColumn(shift)),
         ],
       ),
     );
@@ -473,47 +488,76 @@ class _AttendanceShiftCardState extends State<AttendanceShiftCard> {
   Widget _buildLeftColumn(AttendanceShiftModel shift) {
     final workDuration = AttendanceValidator.calculateWorkDuration(shift, _currentTzTime);
     final isCheckedIn = shift.isCheckedIn;
+    final breakTimes = (shift.breakStart.trim(), shift.breakFinish.trim());
+    final breakSchedule = switch (breakTimes) {
+      ('', '') => 'Jadwal istirahat belum diatur',
+      ('', final finish) => 'Istirahat sampai $finish',
+      (final start, '') => 'Istirahat mulai $start',
+      _ => 'Istirahat ${shift.displayBreakSchedule}',
+    };
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         // Check-in & Check-out Badges
-        Row(
+        Wrap(
+          spacing: 5,
+          runSpacing: 4,
           children: [
-            _badge(Icons.check_rounded, shift.displayCheckInTime, const Color(0xFF4ADE80)),
-            const SizedBox(width: 5),
-            _badge(Icons.close_rounded, shift.displayCheckOutTime, const Color(0xFFF87171)),
+            _attendanceBadge(
+              label: 'Check In',
+              icon: Icons.login_rounded,
+              time: shift.displayCheckInTime,
+              color: const Color(0xFF117A46),
+            ),
+            _attendanceBadge(
+              label: 'Check Out',
+              icon: Icons.logout_rounded,
+              time: shift.displayCheckOutTime,
+              color: const Color(0xFFBE2938),
+            ),
           ],
         ),
         const SizedBox(height: 5),
 
         // Realtime Work Duration Timer
-        Text(
-          isCheckedIn ? AttendanceValidator.formatDuration(workDuration) : '00:00:00',
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 18,
-            fontWeight: FontWeight.w700,
-            fontFeatures: [FontFeature.tabularFigures()],
-            letterSpacing: 1.0,
-            height: 1,
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            isCheckedIn
+                ? AttendanceValidator.formatDuration(workDuration)
+                : '00:00:00',
+            maxLines: 1,
+            softWrap: false,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 34,
+              fontWeight: FontWeight.w700,
+              fontFeatures: [FontFeature.tabularFigures()],
+              letterSpacing: 1.0,
+              height: 1,
+            ),
           ),
         ),
         const SizedBox(height: 3),
 
         // Break schedule
         Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(Icons.coffee_rounded, size: 10, color: Colors.white.withValues(alpha: 0.65)),
-            const SizedBox(width: 3.5),
-            Text(
-              shift.displayBreakSchedule,
-              style: TextStyle(
-                color: Colors.white.withValues(alpha: 0.75),
-                fontSize: 8.5,
-                height: 1,
-                fontWeight: FontWeight.w500,
+            const Icon(Icons.coffee_rounded, size: 12, color: Colors.white70),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                breakSchedule,
+                style: const TextStyle(
+                  color: Colors.white70,
+                  fontSize: 10,
+                  height: 1.2,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
           ],
@@ -526,23 +570,45 @@ class _AttendanceShiftCardState extends State<AttendanceShiftCard> {
     );
   }
 
-  Widget _badge(IconData icon, String time, Color color) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6.5, vertical: 2),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.2),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 9, color: color),
-          const SizedBox(width: 2.5),
-          Text(
-            time,
-            style: TextStyle(color: color, fontSize: 8.5, fontWeight: FontWeight.w700),
-          ),
-        ],
+  Widget _attendanceBadge({
+    required String label,
+    required IconData icon,
+    required String time,
+    required Color color,
+  }) {
+    return Semantics(
+      label: label,
+      value: time == '--:--' ? 'Belum tercatat' : time,
+      excludeSemantics: true,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 12, color: Colors.white),
+            const SizedBox(width: 3),
+            Flexible(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  time,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                    height: 1,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -804,26 +870,21 @@ class _AttendanceShiftCardState extends State<AttendanceShiftCard> {
   }
 
   Widget _buildEmptyCard() {
-    // Kartu putih (kotak grey) ditampilkan saat:
-    //  - hari libur, ATAU
-    //  - belum ada absen hari ini (walau shift terjadwal — sesuai aturan:
-    //    cek tabel attendance dulu, jika ada absen baru tampilkan shift di
-    //    kotak biru), ATAU
-    //  - memang tidak ada jadwal shift.
+    // Kartu putih: hari libur, tidak ada jadwal, atau jadwal gagal dimuat.
     final icon = widget.isDayOff
         ? Icons.weekend_rounded
-        : widget.noAttendanceToday
-            ? Icons.assignment_late_rounded
+        : widget.loadFailed
+            ? Icons.cloud_off_rounded
             : Icons.event_busy_rounded;
     final color = widget.isDayOff ? const Color(0xFF3B82F6) : const Color(0xFF94A3B8);
     final message = widget.isDayOff
         ? 'Hari Libur'
-        : widget.noAttendanceToday
-            ? 'Tidak ada absen hari ini'
+        : widget.loadFailed
+            ? 'Jadwal shift belum bisa dimuat'
             : 'Tidak ada jadwal shift untuk hari ini';
     final subtitle = widget.isDayOff
         ? 'Selamat beristirahat!'
-        : (widget.noAttendanceToday ? 'Lakukan check-in untuk memulai absensi' : null);
+        : (widget.loadFailed ? 'Periksa koneksi, lalu tarik layar untuk memuat ulang' : null);
 
     return Container(
       width: double.infinity,

@@ -9,6 +9,7 @@ import '../../core/widgets/custom_text_field.dart';
 import '../../core/widgets/custom_button.dart';
 import '../../core/services/pengajuan_service.dart';
 import 'models/pengajuan_models.dart';
+import 'request_labels.dart';
 
 class PengajuanFormPage extends StatefulWidget {
   final String type;
@@ -133,6 +134,8 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
     super.dispose();
   }
 
+  String _typeLabel(String code) => _isCuti ? leaveTypeLabel(code) : permissionTypeLabel(code);
+
   String _formatDate(DateTime d) =>
       '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
@@ -176,9 +179,10 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
       final items = (result.data['items'] as List<dynamic>? ?? [])
           .whereType<Map<String, dynamic>>();
       for (final item in items) {
-        total += (item['total_days'] as num?)?.toInt() ?? 0;
+        total += ((item['total_days'] as num?)?.toInt() ?? 0) + ((item['carry_forward_days'] as num?)?.toInt() ?? 0);
         used += ((item['used_days'] as num?)?.toInt() ?? 0) + ((item['carry_forward_used'] as num?)?.toInt() ?? 0);
-        remaining += ((item['remaining_days'] as num?)?.toInt() ?? 0) + ((item['carry_forward_days'] as num?)?.toInt() ?? 0);
+        // Sisa dari server sudah termasuk sisa tahun lalu.
+        remaining += (item['remaining_days'] as num?)?.toInt() ?? 0;
       }
     }
     setState(() {
@@ -228,9 +232,10 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
       builder: (_) => _TypeSelectorSheet(
-        title: _isCuti ? 'Pilih Tipe Cuti' : 'Pilih Tipe ${widget.type}',
+        title: _isCuti ? 'Pilih Jenis Cuti' : 'Pilih Jenis ${widget.type}',
         options: _currentTypes,
         selected: _selectedType,
+        labelOf: _typeLabel,
         requiresPhoto: _masterRequiresPhoto,
         onSelected: (value) {
           setState(() {
@@ -357,109 +362,69 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
       onTap: () => FocusScope.of(context).unfocus(),
       behavior: HitTestBehavior.opaque,
       child: Scaffold(
-        body: SafeArea(
-          top: true,
-          bottom: false,
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                child: Row(
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20),
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                    const SizedBox(width: 4),
-                    Text(
-                      _isEdit ? 'Ubah ${widget.type}' : 'Pengajuan ${widget.type}',
-                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
-                    ),
-                  ],
+        appBar: AppBar(
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 20),
+            tooltip: 'Kembali',
+            onPressed: () => Navigator.pop(context),
+          ),
+          title: Text(_isEdit ? 'Ubah ${widget.type}' : 'Pengajuan ${widget.type}'),
+        ),
+        body: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+          child: Form(
+            key: _formKey,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_isCuti) ...[
+                  _buildQuotaInfo(),
+                  const SizedBox(height: 16),
+                ],
+                _buildTypeField(),
+                const SizedBox(height: 16),
+                _buildDateFields(),
+                const SizedBox(height: 16),
+                CustomTextField(
+                  controller: _reasonController,
+                  label: 'Alasan / Keperluan',
+                  hint: 'Jelaskan alasan pengajuan',
+                  maxLines: 3,
+                  validator: (v) => v == null || v.trim().isEmpty ? 'Isi alasan pengajuan' : null,
                 ),
-              ),
-              Expanded(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                  child: Form(
-                    key: _formKey,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (_isCuti) ...[
-                          _buildQuotaInfo(),
-                          const SizedBox(height: 12),
-                        ],
-                        _buildTypeField(),
-                        const SizedBox(height: 12),
-                        _buildDateFields(),
-                        const SizedBox(height: 12),
-                        CustomTextField(
-                          controller: _reasonController,
-                          label: 'Alasan / Keperluan',
-                          hint: 'Jelaskan alasan pengajuan',
-                          prefixIcon: Icons.edit_note_rounded,
-                          validator: (v) => v == null || v.isEmpty ? 'Wajib diisi' : null,
-                        ),
-                        const SizedBox(height: 12),
-                        CustomTextField(
-                          controller: _notesController,
-                          label: 'Catatan (Opsional)',
-                          hint: 'Tambahkan catatan',
-                          prefixIcon: Icons.notes_rounded,
-                        ),
-                        if (_isPermissionForm) ...[
-                          const SizedBox(height: 16),
-                          _buildPhotoSection(),
-                          const SizedBox(height: 16),
-                          _buildLocationSection(),
-                        ],
-                      ],
-                    ),
-                  ),
+                const SizedBox(height: 16),
+                CustomTextField(
+                  controller: _notesController,
+                  label: 'Catatan (opsional)',
+                  hint: 'Tambahkan catatan',
                 ),
-              ),
-            ],
+                if (_isPermissionForm) ...[
+                  const SizedBox(height: 16),
+                  _buildPhotoSection(),
+                  const SizedBox(height: 16),
+                  _buildLocationSection(),
+                ],
+              ],
+            ),
           ),
         ),
-        bottomNavigationBar: Container(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            border: Border(
-              top: BorderSide(color: AppColors.border.withValues(alpha: 0.5), width: 1),
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.03),
-                blurRadius: 6,
-                offset: const Offset(0, -2),
-              ),
-            ],
+        bottomNavigationBar: DecoratedBox(
+          decoration: const BoxDecoration(
+            color: AppColors.surface,
+            border: Border(top: BorderSide(color: AppColors.border)),
           ),
           child: SafeArea(
             top: false,
-            child: _isCuti && _quotaExhausted
-                ? _buildQuotaHabisBanner()
-                : Row(
-                    children: [
-                      Expanded(
-                        child: CustomButton(
-                          text: 'Kembali',
-                          isOutlined: true,
-                          onPressed: () => Navigator.pop(context),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: CustomButton(
-                          text: _isEdit ? 'Simpan' : 'Submit',
-                          isLoading: _isLoading,
-                          onPressed: _submit,
-                        ),
-                      ),
-                    ],
-                  ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+              child: _isCuti && _quotaExhausted
+                  ? _buildQuotaHabisBanner()
+                  : CustomButton(
+                      text: _isEdit ? 'Simpan Perubahan' : 'Kirim Pengajuan',
+                      isLoading: _isLoading,
+                      onPressed: _submit,
+                    ),
+            ),
           ),
         ),
       ),
@@ -480,54 +445,50 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
           children: [
             SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary)),
             SizedBox(width: 10),
-            Text('Memuat saldo cuti...', style: TextStyle(fontSize: 11, color: AppColors.textSecondary)),
+            Expanded(
+              child: Text('Memuat saldo cuti...', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+            ),
           ],
         ),
       );
     }
 
-    final items = [
-      {'label': 'Total Cuti', 'value': '${_totalQuota ?? 0} hari', 'color': AppColors.primary},
-      {'label': 'Terpakai', 'value': '${_usedDays ?? 0} hari', 'color': AppColors.warning},
-      {'label': 'Sisa ${DateTime.now().year}', 'value': '${_remainingDays ?? 0} hari', 'color': (_remainingDays ?? 0) > 0 ? AppColors.success : AppColors.error},
-    ];
-
+    final remaining = _remainingDays ?? 0;
     return Container(
-      width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppColors.primary.withValues(alpha: 0.05),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.border.withValues(alpha: 0.6)),
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Text(
+            'Saldo Cuti ${DateTime.now().year}',
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
+          ),
+          const SizedBox(height: 12),
           Row(
             children: [
-              Icon(Icons.account_balance_wallet_rounded, size: 14, color: AppColors.primary),
-              const SizedBox(width: 6),
-              Text('Saldo Cuti ${DateTime.now().year}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.textPrimary)),
+              _quotaItem('Total', _totalQuota ?? 0, AppColors.textPrimary),
+              _quotaItem('Terpakai', _usedDays ?? 0, AppColors.textPrimary),
+              _quotaItem('Sisa', remaining, remaining > 0 ? AppColors.success : AppColors.error),
             ],
           ),
-          const SizedBox(height: 10),
-          Row(
-            children: items
-                .map((s) => Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(s['label'] as String, style: const TextStyle(fontSize: 9, color: AppColors.textSecondary)),
-                          const SizedBox(height: 2),
-                          Text(
-                            s['value'] as String,
-                            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: s['color'] as Color),
-                          ),
-                        ],
-                      ),
-                    ))
-                .toList(),
-          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _quotaItem(String label, int days, Color color) {
+    return Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
+          const SizedBox(height: 2),
+          Text('$days hari', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: color)),
         ],
       ),
     );
@@ -559,67 +520,16 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
     );
   }
 
-  /// Select2-style: tappable field membuka bottom sheet dengan pencarian.
+  /// Ketuk untuk memilih jenis. Dinas, Sakit, dan Lembur jenisnya sudah terkunci
+  /// oleh menu yang dibuka.
   Widget _buildTypeField() {
-    if (_fixedEvidenceType) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text('Jenis Pengajuan', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: AppColors.textPrimary)),
-          const SizedBox(height: 6),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
-            width: double.infinity,
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: AppColors.border.withValues(alpha: 0.6)),
-            ),
-            child: Row(
-              children: [
-                Icon(_typeIcon(widget.type), color: AppColors.primary, size: 18),
-                const SizedBox(width: 10),
-                Text(widget.type, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textPrimary)),
-              ],
-            ),
-          ),
-        ],
-      );
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(_isCuti ? 'Tipe Cuti' : 'Tipe ${widget.type}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: AppColors.textPrimary)),
-        const SizedBox(height: 6),
-        InkWell(
-          borderRadius: BorderRadius.circular(10),
-          onTap: _openTypeSelector,
-          child: InputDecorator(
-            decoration: InputDecoration(
-              prefixIcon: Icon(
-                _isCuti ? Icons.event_busy_rounded : Icons.assignment_rounded,
-                color: AppColors.textHint,
-                size: 18,
-              ),
-              suffixIcon: const Icon(Icons.keyboard_arrow_down_rounded, color: AppColors.textHint, size: 20),
-              hintText: 'Cari & pilih tipe...',
-            ),
-            child: Text(
-              _selectedType ?? '',
-              style: TextStyle(
-                fontSize: 13,
-                color: _selectedType != null ? AppColors.textPrimary : AppColors.textHint,
-              ),
-            ),
-          ),
-        ),
-        if (_selectedType == null)
-          Padding(
-            padding: const EdgeInsets.only(top: 6, left: 2),
-            child: Text('Wajib dipilih', style: TextStyle(fontSize: 10, color: AppColors.error.withValues(alpha: 0.9))),
-          ),
-      ],
+    return _PickerField(
+      label: _isCuti ? 'Jenis Cuti' : 'Jenis Pengajuan',
+      hint: 'Pilih jenis',
+      icon: _isCuti ? Icons.event_busy_rounded : _typeIcon(widget.type),
+      text: _selectedType == null ? '' : _typeLabel(_selectedType!),
+      onTap: _fixedEvidenceType ? null : _openTypeSelector,
+      validator: () => _selectedType == null ? 'Pilih jenis pengajuan' : null,
     );
   }
 
@@ -636,89 +546,65 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
     }
   }
 
+  Widget _dateField(String label, TextEditingController controller, {String? Function()? check}) {
+    return _PickerField(
+      label: label,
+      hint: 'Pilih tanggal',
+      icon: Icons.calendar_today_rounded,
+      text: controller.text.isEmpty ? '' : requestDate(controller.text),
+      onTap: () => _pickDate(controller),
+      validator: () => controller.text.isEmpty ? 'Pilih tanggal' : check?.call(),
+    );
+  }
+
+  Widget _timeField(String label, TextEditingController controller, String fallback) {
+    return _PickerField(
+      label: label,
+      hint: fallback,
+      icon: Icons.access_time_rounded,
+      text: controller.text,
+      onTap: () => _pickTime(controller, fallback),
+      validator: () => controller.text.isEmpty ? 'Pilih jam' : null,
+    );
+  }
+
   Widget _buildDateFields() {
+    final days = _selectedDays();
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        CustomTextField(
-          controller: _dateController,
-          label: _isCuti ? 'Tanggal Mulai' : 'Tanggal',
-          hint: 'Pilih tanggal',
-          prefixIcon: Icons.calendar_today_rounded,
-          suffixIcon: const Icon(Icons.arrow_drop_down_rounded, color: AppColors.textHint),
-          readOnly: true,
-          onTap: () => _pickDate(_dateController),
-          validator: (v) => v == null || v.isEmpty ? 'Wajib diisi' : null,
-        ),
+        _dateField(_isCuti ? 'Tanggal Mulai' : 'Tanggal', _dateController),
         if (_isCuti) ...[
-          const SizedBox(height: 12),
-          CustomTextField(
-            controller: _endDateController,
-            label: 'Tanggal Selesai',
-            hint: 'Pilih tanggal',
-            prefixIcon: Icons.event_rounded,
-            suffixIcon: const Icon(Icons.arrow_drop_down_rounded, color: AppColors.textHint),
-            readOnly: true,
-            onTap: () => _pickDate(_endDateController),
-            validator: (v) => v == null || v.isEmpty ? 'Wajib diisi' : null,
+          const SizedBox(height: 16),
+          _dateField(
+            'Tanggal Selesai',
+            _endDateController,
+            check: () => _dateController.text.isNotEmpty && days == null
+                ? 'Tanggal selesai lebih awal dari tanggal mulai'
+                : null,
           ),
-          if (_overQuota) ...[
+          if (days != null) ...[
             const SizedBox(height: 8),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: AppColors.error.withValues(alpha: 0.08),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: AppColors.error.withValues(alpha: 0.3)),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.warning_amber_rounded, color: AppColors.error, size: 18),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Pengajuan ${_selectedDays()} hari melebihi sisa kuota cuti ($_remainingDays hari). Kurangi durasi cuti.',
-                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.error),
-                    ),
-                  ),
-                ],
+            Text(
+              _overQuota
+                  ? 'Lama cuti $days hari, melebihi sisa saldo $_remainingDays hari. Kurangi lamanya.'
+                  : 'Lama cuti $days hari',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: _overQuota ? AppColors.error : AppColors.textSecondary,
               ),
             ),
           ],
         ],
         if (_isPermissionForm) ...[
-          const SizedBox(height: 12),
+          const SizedBox(height: 16),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: CustomTextField(
-                  controller: _startTimeController,
-                  label: 'Jam Mulai',
-                  hint: '08:00',
-                  prefixIcon: Icons.access_time_rounded,
-                  suffixIcon: const Icon(Icons.arrow_drop_down_rounded, color: AppColors.textHint),
-                  readOnly: true,
-                  onTap: () => _pickTime(_startTimeController, '08:00'),
-                  maxLength: 5,
-                  validator: (v) => v == null || v.isEmpty ? 'Wajib diisi' : null,
-                ),
-              ),
+              Expanded(child: _timeField('Jam Mulai', _startTimeController, '08:00')),
               const SizedBox(width: 12),
-              Expanded(
-                child: CustomTextField(
-                  controller: _endTimeController,
-                  label: 'Jam Selesai',
-                  hint: '17:00',
-                  prefixIcon: Icons.access_time_filled_rounded,
-                  suffixIcon: const Icon(Icons.arrow_drop_down_rounded, color: AppColors.textHint),
-                  readOnly: true,
-                  onTap: () => _pickTime(_endTimeController, '17:00'),
-                  maxLength: 5,
-                  validator: (v) => v == null || v.isEmpty ? 'Wajib diisi' : null,
-                ),
-              ),
+              Expanded(child: _timeField('Jam Selesai', _endTimeController, '17:00')),
             ],
           ),
         ],
@@ -730,29 +616,18 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            const Text('Foto Bukti', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: AppColors.textPrimary)),
-            const SizedBox(width: 4),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              decoration: BoxDecoration(
-                color: (_needsEvidence ? AppColors.error : AppColors.textHint).withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Text(
-                _needsEvidence ? 'Wajib' : 'Opsional',
-                style: TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: _needsEvidence ? AppColors.error : AppColors.textHint),
-              ),
-            ),
-          ],
+        Text(
+          _needsEvidence ? 'Foto Bukti' : 'Foto Bukti (opsional)',
+          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: AppColors.textPrimary),
         ),
         const SizedBox(height: 6),
         GestureDetector(
           onTap: _showPhotoSourceSheet,
           child: Container(
             width: double.infinity,
-            height: 160,
+            height: _photoBytes == null ? null : 180,
+            constraints: const BoxConstraints(minHeight: 112),
+            alignment: _photoBytes == null ? Alignment.center : null,
             decoration: BoxDecoration(
               color: AppColors.surface,
               borderRadius: BorderRadius.circular(12),
@@ -762,7 +637,7 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
               ),
             ),
             child: _isProcessingPhoto
-                ? const Center(child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary), SizedBox(height: 8), Text('Memproses foto...', style: TextStyle(fontSize: 11, color: AppColors.textHint))]))
+                ? const Center(child: Column(mainAxisSize: MainAxisSize.min, children: [CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary), SizedBox(height: 8), Text('Memproses foto...', style: TextStyle(fontSize: 11, color: AppColors.textHint))]))
                 : _photoBytes != null
                     ? ClipRRect(
                         borderRadius: BorderRadius.circular(11),
@@ -788,13 +663,13 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
                         ),
                       )
                     : Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.add_a_photo_rounded, size: 32, color: AppColors.textHint),
+                          const Icon(Icons.add_a_photo_outlined, size: 26, color: AppColors.textSecondary),
                           const SizedBox(height: 8),
-                          Text(
-                            'Ambil foto / pilih dari galeri',
-                            style: TextStyle(fontSize: 12, color: AppColors.textHint),
+                          const Text(
+                            'Ambil foto atau pilih dari galeri',
+                            style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
                           ),
                         ],
                       ),
@@ -806,49 +681,44 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
 
   Widget _buildLocationSection() {
     final position = _position;
+    final color = position != null
+        ? AppColors.success
+        : _locationError != null
+            ? AppColors.error
+            : AppColors.textSecondary;
     return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
       decoration: BoxDecoration(
-        color: position != null ? AppColors.success.withValues(alpha: 0.06) : AppColors.warning.withValues(alpha: 0.06),
+        color: AppColors.surface,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: position != null ? AppColors.success.withValues(alpha: 0.3) : AppColors.warning.withValues(alpha: 0.3),
-        ),
+        border: Border.all(color: AppColors.border),
       ),
       child: Row(
         children: [
-          Icon(
-            position != null ? Icons.location_on_rounded : Icons.location_off_rounded,
-            color: position != null ? AppColors.success : AppColors.warning,
-            size: 20,
-          ),
-          const SizedBox(width: 10),
+          Icon(position != null ? Icons.location_on_rounded : Icons.location_searching_rounded, color: color, size: 20),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  position != null
-                      ? '${position.latitude.toStringAsFixed(6)}, ${position.longitude.toStringAsFixed(6)}'
-                      : (_locationError ?? 'Mengambil titik koordinat...'),
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: position != null ? AppColors.success : AppColors.warning,
-                  ),
+                  position != null ? 'Lokasi tercatat' : (_locationError ?? 'Mengambil lokasi...'),
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textPrimary),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  position != null ? 'Titik koordinat laporan terdeteksi' : 'Koordinat diperlukan untuk laporan',
-                  style: const TextStyle(fontSize: 9, color: AppColors.textHint),
+                  position != null
+                      ? '${position.latitude.toStringAsFixed(6)}, ${position.longitude.toStringAsFixed(6)}'
+                      : 'Lokasi ikut dikirim bersama pengajuan',
+                  style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
                 ),
               ],
             ),
           ),
           IconButton(
-            icon: const Icon(Icons.refresh_rounded, size: 18),
-            color: AppColors.textHint,
+            icon: const Icon(Icons.refresh_rounded, size: 20),
+            tooltip: 'Ambil ulang lokasi',
+            color: AppColors.textSecondary,
             onPressed: _capturePosition,
           ),
         ],
@@ -859,12 +729,6 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
   // ── Submit ───────────────────────────────────────────────────────
 
   Future<void> _submit() async {
-    if (_isPermissionForm && _selectedType == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: const Text('Pilih tipe pengajuan terlebih dahulu'), backgroundColor: AppColors.error),
-      );
-      return;
-    }
     if (!_formKey.currentState!.validate()) return;
     if (_isCuti) {
       if (_quotaExhausted) {
@@ -973,11 +837,72 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
   }
 }
 
-/// Bottom sheet pilihan tipe dengan pencarian (seperti Select2).
+/// Isian yang nilainya dipilih, bukan diketik (jenis, tanggal, jam). Tanpa
+/// [onTap] isinya terkunci. [validator] membaca nilai asli di halaman, karena
+/// [text] hanya tulisan yang ditampilkan.
+class _PickerField extends StatelessWidget {
+  final String label;
+  final String hint;
+  final IconData icon;
+  final String text;
+  final VoidCallback? onTap;
+  final String? Function() validator;
+
+  const _PickerField({
+    required this.label,
+    required this.hint,
+    required this.icon,
+    required this.text,
+    required this.onTap,
+    required this.validator,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return FormField<void>(
+      validator: (_) => validator(),
+      builder: (field) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: AppColors.textPrimary)),
+          const SizedBox(height: 6),
+          Semantics(
+            button: onTap != null,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: onTap,
+              child: InputDecorator(
+                isEmpty: text.isEmpty,
+                decoration: InputDecoration(
+                  hintText: hint,
+                  // Pesan hilang begitu nilainya diisi, tanpa menunggu kirim ulang.
+                  errorText: field.hasError ? validator() : null,
+                  prefixIcon: Icon(icon, color: AppColors.textSecondary, size: 18),
+                  suffixIcon: onTap == null
+                      ? null
+                      : const Icon(Icons.keyboard_arrow_down_rounded, color: AppColors.textSecondary, size: 20),
+                ),
+                child: Text(
+                  text,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 13, color: AppColors.textPrimary),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Lembar pilihan jenis dengan pencarian.
 class _TypeSelectorSheet extends StatefulWidget {
   final String title;
   final List<String> options;
   final String? selected;
+  final String Function(String code) labelOf;
   final Map<String, bool> requiresPhoto;
   final ValueChanged<String> onSelected;
 
@@ -985,6 +910,7 @@ class _TypeSelectorSheet extends StatefulWidget {
     required this.title,
     required this.options,
     required this.selected,
+    required this.labelOf,
     required this.requiresPhoto,
     required this.onSelected,
   });
@@ -999,7 +925,7 @@ class _TypeSelectorSheetState extends State<_TypeSelectorSheet> {
   @override
   Widget build(BuildContext context) {
     final filtered = widget.options
-        .where((o) => o.toLowerCase().contains(_query.toLowerCase()))
+        .where((o) => widget.labelOf(o).toLowerCase().contains(_query.toLowerCase()))
         .toList();
 
     return SafeArea(
@@ -1043,7 +969,7 @@ class _TypeSelectorSheetState extends State<_TypeSelectorSheet> {
                 child: filtered.isEmpty
                     ? const Padding(
                         padding: EdgeInsets.all(24),
-                        child: Text('Tipe tidak ditemukan', style: TextStyle(fontSize: 12, color: AppColors.textHint)),
+                        child: Text('Jenis tidak ditemukan', style: TextStyle(fontSize: 12, color: AppColors.textHint)),
                       )
                     : ListView.builder(
                         shrinkWrap: true,
@@ -1062,8 +988,8 @@ class _TypeSelectorSheetState extends State<_TypeSelectorSheet> {
                               ),
                               child: Icon(isSelected ? Icons.check_rounded : Icons.label_outline_rounded, color: isSelected ? AppColors.primary : AppColors.accent, size: 16),
                             ),
-                            title: Text(option, style: TextStyle(fontSize: 13, fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500, color: isSelected ? AppColors.primary : AppColors.textPrimary)),
-                            subtitle: needsPhoto ? const Text('Wajib foto bukti', style: TextStyle(fontSize: 10, color: AppColors.warning)) : null,
+                            title: Text(widget.labelOf(option), style: TextStyle(fontSize: 13, fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500, color: isSelected ? AppColors.primary : AppColors.textPrimary)),
+                            subtitle: needsPhoto ? const Text('Wajib foto bukti', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)) : null,
                             tileColor: isSelected ? AppColors.primary.withValues(alpha: 0.05) : null,
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                             onTap: () {

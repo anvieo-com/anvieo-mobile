@@ -13,11 +13,15 @@ class CircularFaceFrame extends StatefulWidget {
   final FrameState frameState;
   final double holdProgress;
 
+  /// Gelapkan area di luar lingkaran.
+  final bool dimSurroundings;
+
   const CircularFaceFrame({
     super.key,
     this.cameraPreview,
     this.frameState = FrameState.scanning,
     this.holdProgress = 0.0,
+    this.dimSurroundings = true,
   });
 
   @override
@@ -60,7 +64,10 @@ class _CircularFaceFrameState extends State<CircularFaceFrame>
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final frameSize = constraints.maxWidth * 0.72;
+        final frameSize = max(
+          0.0,
+          min(constraints.maxWidth * 0.72, constraints.maxHeight - 16),
+        );
 
         return SizedBox(
           width: constraints.maxWidth,
@@ -78,7 +85,8 @@ class _CircularFaceFrameState extends State<CircularFaceFrame>
                 )
               else
                 _buildPlaceholder(frameSize),
-              _buildVignetteOverlay(constraints, frameSize),
+              if (widget.dimSurroundings)
+                _buildVignetteOverlay(constraints, frameSize),
               _buildCircleBorder(frameSize),
             ],
           ),

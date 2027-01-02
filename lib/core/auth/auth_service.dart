@@ -1,8 +1,11 @@
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'dart:convert';
 import 'dart:io';
 import '../api/api_client.dart';
 import '../api/api_config.dart';
+import '../config/flavor_config.dart';
 import '../api/api_models.dart';
 import '../database/user_database.dart';
 import '../database/attendance_database.dart';
@@ -116,16 +119,38 @@ class AuthService {
     return registered;
   }
 
-  Future<ApiResponse<LoginResponseData>> login(String username, String password) async {
+  /// Salin foto profil dari server ke lokal (dibaca header dan halaman profil).
+  /// Akun yang belum punya foto profil memakai [activationPhoto].
+  Future<void> _syncAvatar(Uint8List? activationPhoto) async {
+    try {
+      var avatar = await _client.fetchServerAvatar();
+      if (avatar == null && activationPhoto != null) {
+        avatar = base64Encode(activationPhoto);
+        final synced = await _client.pushServerAvatar(avatar);
+        if (!synced) debugPrint('[AUTH] Foto profil aktivasi gagal dikirim ke server');
+      }
+      await UserDatabase.updateAvatar(avatar ?? '');
+    } catch (_) {}
+  }
+
+  /// [activationPhoto] = foto wajah depan, hanya diisi oleh alur aktivasi.
+  /// [forceTakeover] = ambil alih akun dari perangkat lain yang sedang terikat.
+  Future<ApiResponse<LoginResponseData>> login(
+    String username,
+    String password, {
+    Uint8List? activationPhoto,
+    bool forceTakeover = false,
+  }) async {
     try {
       final deviceInfo = await getDeviceInfo();
-      final tenantSchema = await _client.getTenantSchema();
+      final tenantSchema = FlavorConfig.tenantSchema ?? await _client.getTenantSchema();
 
       final request = LoginRequest(
         username: username,
         password: password,
         deviceInfo: deviceInfo,
         tenantSchema: tenantSchema,
+        forceTakeover: forceTakeover,
       );
 
       final response = await _client.dio.post(
@@ -149,10 +174,7 @@ class AuthService {
           await UserDatabase.saveLoginData(raw);
         }
 
-        try {
-          final serverAvatar = await _client.fetchServerAvatar();
-          await UserDatabase.updateAvatar(serverAvatar ?? '');
-        } catch (_) {}
+        await _syncAvatar(activationPhoto);
 
         // Ambil info tenant dan simpan ke local storage
         try {
@@ -216,7 +238,14 @@ class AuthService {
     }
   }
 
-  Future<ApiResponse> register(String activationToken, String username, String password, String tenantSchema) async {
+  Future<ApiResponse<LoginResponseData>> register(
+    String activationToken,
+    String username,
+    String password,
+    String tenantSchema, {
+    String? email,
+    Uint8List? activationPhoto,
+  }) async {
     try {
       final deviceInfo = await getDeviceInfo();
       final request = RegisterRequest(
@@ -225,6 +254,7 @@ class AuthService {
         password: password,
         deviceInfo: deviceInfo,
         tenantSchema: tenantSchema,
+        email: email,
       );
 
       final response = await _client.dio.post(
@@ -248,10 +278,7 @@ class AuthService {
           await UserDatabase.saveLoginData(raw);
         }
 
-        try {
-          final serverAvatar = await _client.fetchServerAvatar();
-          await UserDatabase.updateAvatar(serverAvatar ?? '');
-        } catch (_) {}
+        await _syncAvatar(activationPhoto);
 
         // Ambil info tenant dan simpan ke local storage
         try {
@@ -367,7 +394,7 @@ class AuthService {
 
   Future<ApiResponse> sendForgotPasswordOtp(String phoneNumber) async {
     try {
-      final tenantSchema = await _client.getTenantSchema();
+      final tenantSchema = FlavorConfig.tenantSchema ?? await _client.getTenantSchema();
       final response = await _client.dio.post(
         AppConfig.forgotPasswordSendOtp,
         data: {
@@ -386,7 +413,7 @@ class AuthService {
 
   Future<ApiResponse> verifyForgotPasswordOtp(String phoneNumber, String otp) async {
     try {
-      final tenantSchema = await _client.getTenantSchema();
+      final tenantSchema = FlavorConfig.tenantSchema ?? await _client.getTenantSchema();
       final response = await _client.dio.post(
         AppConfig.forgotPasswordVerifyOtp,
         data: {
@@ -423,6 +450,7 @@ class AuthService {
   ApiResponse<LoginResponseData> _handleDioError(DioException e) {
     String message = 'Terjadi kesalahan. Periksa koneksi internet Anda.';
     int code = 500;
+    Map<String, dynamic>? errors;
 
     if (e.type == DioExceptionType.connectionTimeout ||
         e.type == DioExceptionType.receiveTimeout) {
@@ -434,12 +462,17 @@ class AuthService {
         final data = e.response!.data as Map<String, dynamic>;
         message = data['message'] ?? message;
         code = data['code'] ?? e.response!.statusCode ?? 500;
+        // Pertahankan `errors` (mis. info perangkat saat akun terikat di
+        // perangkat lain) agar UI bisa menampilkan modal ambil-alih.
+        if (data['errors'] is Map<String, dynamic>) {
+          errors = data['errors'] as Map<String, dynamic>;
+        }
       } catch (_) {
         code = e.response!.statusCode ?? 500;
       }
     }
 
-    return ApiResponse(success: false, code: code, message: message);
+    return ApiResponse(success: false, code: code, message: message, errors: errors);
   }
 }
 

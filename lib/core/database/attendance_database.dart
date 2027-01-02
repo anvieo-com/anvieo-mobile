@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart';
 
@@ -16,7 +17,7 @@ class AttendanceDatabase {
     final dbPath = join(dir, 'attendance.db');
     return await openDatabase(
       dbPath,
-      version: 2,
+      version: 3,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE IF NOT EXISTS attendance_records (
@@ -40,7 +41,11 @@ class AttendanceDatabase {
             is_day_off INTEGER DEFAULT 0,
             created_at TEXT,
             updated_at TEXT,
-            payload TEXT
+            payload TEXT,
+            is_early INTEGER DEFAULT 0,
+            is_clocked_in INTEGER DEFAULT 0,
+            is_clocked_out INTEGER DEFAULT 0,
+            snapshot_date TEXT
           )
         ''');
         await db.execute('''
@@ -53,13 +58,34 @@ class AttendanceDatabase {
       onUpgrade: (db, oldVersion, newVersion) async {
         // v2: kolom payload menyimpan snapshot JSON item API (shift bersarang)
         // agar kartu biru & Riwayat bisa membangun ulang data lengkap dari cache.
-        if (oldVersion < 2) {
-          try {
-            await db.execute('ALTER TABLE attendance_records ADD COLUMN payload TEXT');
-          } catch (_) {}
+        // v3: kolom yang ditulis AttendanceService tetapi belum ada di tabel,
+        // dan snapshot_date = tanggal baris itu tampil sebagai "hari ini".
+        final info = await db.rawQuery('PRAGMA table_info(attendance_records)');
+        final existing = info.map((c) => c['name']).toSet();
+        const added = {
+          'payload': 'TEXT',
+          'is_early': 'INTEGER DEFAULT 0',
+          'is_clocked_in': 'INTEGER DEFAULT 0',
+          'is_clocked_out': 'INTEGER DEFAULT 0',
+          'snapshot_date': 'TEXT',
+        };
+        for (final column in added.entries) {
+          if (existing.contains(column.key)) continue;
+          await db.execute('ALTER TABLE attendance_records ADD COLUMN ${column.key} ${column.value}');
         }
       },
     );
+  }
+
+  @visibleForTesting
+  static Future<void> close() async {
+    await _db?.close();
+    _db = null;
+  }
+
+  static String _todayStr() {
+    final today = DateTime.now();
+    return '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
   }
 
   static Future<void> clearAll() async {
@@ -70,12 +96,10 @@ class AttendanceDatabase {
 
   static Future<List<Map<String, dynamic>>> getTodayAllShifts() async {
     final db = await _database;
-    final today = DateTime.now();
-    final dateStr = '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
     return await db.query(
       'attendance_records',
-      where: 'attendance_date LIKE ?',
-      whereArgs: ['$dateStr%'],
+      where: 'snapshot_date = ?',
+      whereArgs: [_todayStr()],
       orderBy: 'clock_in DESC',
     );
   }
@@ -132,13 +156,16 @@ class AttendanceDatabase {
 
   static Future<void> saveTodayAttendance(List<Map<String, dynamic>> records, bool isDayOff, {String? message}) async {
     final db = await _database;
-    final today = DateTime.now();
-    final dateStr = '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
+    final dateStr = _todayStr();
     final batch = db.batch();
+    // Shift malam kemarin ikut tampil hari ini, jadi tanggal absensinya tetap
+    // tanggal masuk; penanda "tampil hari ini" ada di snapshot_date.
+    batch.update('attendance_records', {'snapshot_date': null}, where: 'snapshot_date IS NOT NULL');
     batch.delete('attendance_records', where: 'attendance_date LIKE ?', whereArgs: ['$dateStr%']);
     for (final record in records) {
       final data = Map<String, dynamic>.from(record);
-      data['attendance_date'] = dateStr;
+      if ((data['attendance_date'] ?? '').toString().isEmpty) data['attendance_date'] = dateStr;
+      data['snapshot_date'] = dateStr;
       batch.insert('attendance_records', data, conflictAlgorithm: ConflictAlgorithm.replace);
     }
     batch.insert('attendance_meta', {'key': 'is_day_off', 'value': isDayOff ? 'true' : 'false'}, conflictAlgorithm: ConflictAlgorithm.replace);
@@ -148,20 +175,41 @@ class AttendanceDatabase {
     await batch.commit(noResult: true);
   }
 
-  /// Simpan riwayat absensi dari API (rentang tanggal bebas) untuk halaman
-  /// Riwayat. Row digabung dengan data tanggal yang sudah ada (replace).
-  static Future<void> saveHistoryAttendance(List<Map<String, dynamic>> records) async {
-    if (records.isEmpty) return;
+  /// Simpan riwayat absensi dari API untuk halaman Riwayat. Isi rentang
+  /// [startDate]..[endDate] (yyyy-MM-dd) diganti seluruhnya, supaya jadwal
+  /// `sched-*` yang basi dan absensi yang dihapus di server tidak tertinggal.
+  /// Snapshot hari ini tidak ditimpa: isinya lebih lengkap (zona waktu, jam
+  /// istirahat) dan dipakai kartu hari ini serta cadangan offline beranda.
+  static Future<void> saveHistoryAttendance(
+    List<Map<String, dynamic>> records, {
+    required String startDate,
+    required String endDate,
+  }) async {
     final db = await _database;
-    final batch = db.batch();
-    for (final record in records) {
-      final row = Map<String, dynamic>.from(record);
-      final rawDate = row['attendance_date']?.toString() ?? '';
-      final cleanDate = rawDate.split('T').first.split(' ').first.trim();
-      if (cleanDate.isEmpty) continue;
-      row['attendance_date'] = cleanDate;
-      batch.insert('attendance_records', row, conflictAlgorithm: ConflictAlgorithm.replace);
-    }
-    await batch.commit(noResult: true);
+    final today = _todayStr();
+    await db.transaction((txn) async {
+      final todayRows = await txn.query(
+        'attendance_records',
+        columns: ['id'],
+        where: 'snapshot_date = ?',
+        whereArgs: [today],
+      );
+      final todayIds = todayRows.map((r) => r['id']).toSet();
+      final batch = txn.batch();
+      batch.delete(
+        'attendance_records',
+        where: 'substr(attendance_date, 1, 10) BETWEEN ? AND ? AND (snapshot_date IS NULL OR snapshot_date <> ?)',
+        whereArgs: [startDate, endDate, today],
+      );
+      for (final record in records) {
+        final row = Map<String, dynamic>.from(record);
+        final rawDate = row['attendance_date']?.toString() ?? '';
+        final cleanDate = rawDate.split('T').first.split(' ').first.trim();
+        if (cleanDate.isEmpty || todayIds.contains(row['id'])) continue;
+        row['attendance_date'] = cleanDate;
+        batch.insert('attendance_records', row, conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      await batch.commit(noResult: true);
+    });
   }
 }
