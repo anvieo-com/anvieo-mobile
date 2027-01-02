@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -19,6 +20,45 @@ void _disableAnimations(WidgetTester tester) {
   addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
 }
 
+/// Preloader splash memeriksa internet, GPS, dan izin (lokasi/kamera/notifikasi)
+/// via plugin. Di lingkungan tes plugin itu tidak ada, jadi palsukan semuanya
+/// "terpenuhi" agar splash melanjutkan ke halaman login seperti di perangkat.
+void _mockPrerequisitesSatisfied(WidgetTester tester) {
+  final messenger = tester.binding.defaultBinaryMessenger;
+  const connectivity = MethodChannel('dev.fluttercommunity.plus/connectivity');
+  const geolocator = MethodChannel('flutter.baseflow.com/geolocator');
+  const permissions = MethodChannel('flutter.baseflow.com/permissions/methods');
+
+  messenger.setMockMethodCallHandler(
+    connectivity,
+    (call) async => call.method == 'check' ? <String>['wifi'] : null,
+  );
+  messenger.setMockMethodCallHandler(geolocator, (call) async {
+    switch (call.method) {
+      case 'isLocationServiceEnabled':
+        return true;
+      case 'checkPermission':
+      case 'requestPermission':
+        return 3; // LocationPermission.always
+    }
+    return null;
+  });
+  messenger.setMockMethodCallHandler(permissions, (call) async {
+    switch (call.method) {
+      case 'checkPermissionStatus':
+        return 1; // PermissionStatus.granted
+      case 'requestPermissions':
+        return <int, int>{};
+    }
+    return null;
+  });
+
+  addTearDown(() {
+    messenger.setMockMethodCallHandler(connectivity, null);
+    messenger.setMockMethodCallHandler(geolocator, null);
+    messenger.setMockMethodCallHandler(permissions, null);
+  });
+}
 void main() {
   late Directory databaseDir;
 
@@ -39,6 +79,7 @@ void main() {
 
   testWidgets('Tanpa sesi login, splash berpindah ke halaman login', (tester) async {
     _disableAnimations(tester);
+    _mockPrerequisitesSatisfied(tester);
     // Rute asli tanpa AppTheme: tema memuat font Inter lewat google_fonts,
     // yang mengunduh dari internet dan selalu gagal di lingkungan tes.
     await tester.pumpWidget(
@@ -60,6 +101,36 @@ void main() {
     expect(find.text('Lupa Password?'), findsOneWidget);
   });
 
+  testWidgets('Prasyarat belum lengkap: splash menampilkan daftar persiapan',
+      (tester) async {
+    _disableAnimations(tester);
+    _mockPrerequisitesSatisfied(tester);
+    // Layar HP portrait: preloader dirancang satu halaman tanpa scroll.
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    // Matikan koneksi internet (item wajib) → seharusnya tertahan di preloader.
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('dev.fluttercommunity.plus/connectivity'),
+      (call) async => call.method == 'check' ? <String>['none'] : null,
+    );
+    await tester.pumpWidget(
+      MaterialApp(initialRoute: AppRoutes.splash, routes: AppRoutes.routes),
+    );
+    for (var i = 0;
+        i < 100 && find.text('Persiapan Aplikasi').evaluate().isEmpty;
+        i++) {
+      await tester
+          .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    await tester.pump();
+
+    expect(find.text('Persiapan Aplikasi'), findsOneWidget);
+    expect(find.text('Koneksi Internet'), findsOneWidget);
+    expect(find.byType(LoginPage), findsNothing);
+  });
   testWidgets('Dokumen login bisa dibaca sebelum masuk', (tester) async {
     _disableAnimations(tester);
     tester.view.devicePixelRatio = 1;

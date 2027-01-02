@@ -1,2 +1,6 @@
 #include? "Pods/Target Support Files/Pods-Runner/Pods-Runner.release.xcconfig"
 #include "Generated.xcconfig"
+
+// Nama aplikasi (CFBundleDisplayName). Default edisi umum; edisi whitelabel
+// menimpanya saat build (mis. xcodebuild APP_DISPLAY_NAME="Presensi KBM").
+APP_DISPLAY_NAME = Anvieo ESS

@@ -7,6 +7,8 @@ import 'package:device_info_plus/device_info_plus.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:network_info_plus/network_info_plus.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
+import '../../core/api/api_models.dart';
+import '../../core/config/flavor_config.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/custom_text_field.dart';
 import '../../core/widgets/custom_button.dart';
@@ -81,11 +83,16 @@ class _LoginPageState extends State<LoginPage> {
     // "off screen" (layout exception) bila keyboard masih terbuka.
     FocusScope.of(context).unfocus();
 
+    await _doLogin();
+  }
+
+  Future<void> _doLogin({bool forceTakeover = false}) async {
     setState(() => _isLoading = true);
 
     final response = await authService.login(
       _usernameController.text.trim(),
       _passwordController.text,
+      forceTakeover: forceTakeover,
     );
 
     if (!mounted) return;
@@ -108,9 +115,115 @@ class _LoginPageState extends State<LoginPage> {
       );
     } else if (response.success) {
       Navigator.pushReplacementNamed(context, AppRoutes.main, arguments: {'fromLogin': true});
-    } else {
-      _showErrorSnackBar(response.message);
+      return;
     }
+
+    // Akun masih terikat ke perangkat lain: tawarkan ambil alih.
+    if (response.code == 409 && response.reason == 'bound_other_device') {
+      final confirmed = await _showTakeoverDialog(response.boundDevice);
+      if (confirmed == true && mounted) {
+        await _doLogin(forceTakeover: true);
+      }
+      return;
+    }
+
+    _showErrorSnackBar(response.message);
+  }
+
+  Future<bool?> _showTakeoverDialog(BoundDeviceInfo? device) {
+    final timeText = _formatAccessTime(device?.lastSeenAt);
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        icon: const Icon(Icons.phonelink_lock_rounded, color: AppColors.accent, size: 32),
+        title: const Text(
+          'Akun Dipakai di Perangkat Lain',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Akun ini sedang digunakan di perangkat lain. Satu akun hanya bisa aktif di satu perangkat.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 13, height: 1.4),
+            ),
+            if (device != null) ...[
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: Column(
+                  children: [
+                    _takeoverRow(Icons.smartphone_rounded, 'Perangkat', device.deviceLabel),
+                    if (timeText != null) ...[
+                      const SizedBox(height: 8),
+                      _takeoverRow(Icons.schedule_rounded, 'Terakhir akses', timeText),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 14),
+            const Text(
+              'Jika Anda lanjut, perangkat lain akan otomatis keluar.',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 12, color: AppColors.textSecondary, height: 1.4),
+            ),
+          ],
+        ),
+        actionsAlignment: MainAxisAlignment.spaceBetween,
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal', style: TextStyle(fontWeight: FontWeight.w600)),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            ),
+            child: const Text('Gunakan di Sini'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _takeoverRow(IconData icon, String label, String value) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 16, color: AppColors.accent),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(label, style: const TextStyle(fontSize: 11, color: AppColors.textHint, fontWeight: FontWeight.w500)),
+              const SizedBox(height: 1),
+              Text(value, style: const TextStyle(fontSize: 13, color: AppColors.textPrimary, fontWeight: FontWeight.w600)),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  String? _formatAccessTime(String? iso) {
+    if (iso == null || iso.trim().isEmpty) return null;
+    final dt = DateTime.tryParse(iso)?.toLocal();
+    if (dt == null) return null;
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(dt.day)}-${two(dt.month)}-${dt.year} ${two(dt.hour)}:${two(dt.minute)}';
   }
 
   void _showErrorSnackBar(String message) {
@@ -134,7 +247,7 @@ class _LoginPageState extends State<LoginPage> {
         fit: BoxFit.contain,
         errorBuilder: (context, error, stackTrace) {
           return Image.asset(
-            'assets/images/logo-anvieo.png',
+            FlavorConfig.logoAsset,
             width: 140,
             height: 140,
             fit: BoxFit.contain,
@@ -144,7 +257,7 @@ class _LoginPageState extends State<LoginPage> {
     }
 
     return Image.asset(
-      'assets/images/logo-anvieo.png',
+      FlavorConfig.logoAsset,
       width: 140,
       height: 140,
       fit: BoxFit.contain,
@@ -207,11 +320,11 @@ class _LoginPageState extends State<LoginPage> {
                               const SizedBox(height: 28),
                               CustomTextField(
                                 controller: _usernameController,
-                                hint: 'No. HP atau email',
+                                hint: FlavorConfig.loginHint,
                                 prefixIcon: Icons.person_outline,
                                 validator: (value) {
                                   if (value == null || value.trim().isEmpty) {
-                                    return 'Isi No. HP atau email';
+                                    return FlavorConfig.loginEmptyError;
                                   }
                                   return null;
                                 },

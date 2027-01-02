@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 import '../api/api_client.dart';
 import '../api/api_config.dart';
+import '../config/flavor_config.dart';
 import '../api/api_models.dart';
 import '../database/user_database.dart';
 import '../database/attendance_database.dart';
@@ -133,20 +134,23 @@ class AuthService {
   }
 
   /// [activationPhoto] = foto wajah depan, hanya diisi oleh alur aktivasi.
+  /// [forceTakeover] = ambil alih akun dari perangkat lain yang sedang terikat.
   Future<ApiResponse<LoginResponseData>> login(
     String username,
     String password, {
     Uint8List? activationPhoto,
+    bool forceTakeover = false,
   }) async {
     try {
       final deviceInfo = await getDeviceInfo();
-      final tenantSchema = await _client.getTenantSchema();
+      final tenantSchema = FlavorConfig.tenantSchema ?? await _client.getTenantSchema();
 
       final request = LoginRequest(
         username: username,
         password: password,
         deviceInfo: deviceInfo,
         tenantSchema: tenantSchema,
+        forceTakeover: forceTakeover,
       );
 
       final response = await _client.dio.post(
@@ -392,7 +396,7 @@ class AuthService {
 
   Future<ApiResponse> sendForgotPasswordOtp(String phoneNumber) async {
     try {
-      final tenantSchema = await _client.getTenantSchema();
+      final tenantSchema = FlavorConfig.tenantSchema ?? await _client.getTenantSchema();
       final response = await _client.dio.post(
         AppConfig.forgotPasswordSendOtp,
         data: {
@@ -411,7 +415,7 @@ class AuthService {
 
   Future<ApiResponse> verifyForgotPasswordOtp(String phoneNumber, String otp) async {
     try {
-      final tenantSchema = await _client.getTenantSchema();
+      final tenantSchema = FlavorConfig.tenantSchema ?? await _client.getTenantSchema();
       final response = await _client.dio.post(
         AppConfig.forgotPasswordVerifyOtp,
         data: {
@@ -457,6 +461,7 @@ class AuthService {
   ApiResponse<LoginResponseData> _handleDioError(DioException e) {
     String message = 'Terjadi kesalahan. Periksa koneksi internet Anda.';
     int code = 500;
+    Map<String, dynamic>? errors;
 
     if (e.type == DioExceptionType.connectionTimeout ||
         e.type == DioExceptionType.receiveTimeout) {
@@ -468,12 +473,17 @@ class AuthService {
         final data = e.response!.data as Map<String, dynamic>;
         message = data['message'] ?? message;
         code = data['code'] ?? e.response!.statusCode ?? 500;
+        // Pertahankan `errors` (mis. info perangkat saat akun terikat di
+        // perangkat lain) agar UI bisa menampilkan modal ambil-alih.
+        if (data['errors'] is Map<String, dynamic>) {
+          errors = data['errors'] as Map<String, dynamic>;
+        }
       } catch (_) {
         code = e.response!.statusCode ?? 500;
       }
     }
 
-    return ApiResponse(success: false, code: code, message: message);
+    return ApiResponse(success: false, code: code, message: message, errors: errors);
   }
 }
 

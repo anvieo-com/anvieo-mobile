@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import '../auth/session_guard.dart';
 import 'api_config.dart';
 
 /// Hasil upaya refresh token.
@@ -107,6 +108,21 @@ class ApiClient {
     }
 
     final options = error.requestOptions;
+
+    // Akun diambil alih di perangkat lain: middleware membalas 409 dengan
+    // reason `session_taken_over`. Picu penanganan global (keluar ke login)
+    // sebagai cadangan bila WebSocket sedang tidak terhubung.
+    if (error.response?.statusCode == 409) {
+      final data = error.response?.data;
+      if (data is Map && data['errors'] is Map &&
+          (data['errors'] as Map)['reason'] == 'session_taken_over') {
+        final device = (data['errors'] as Map)['device'];
+        SessionGuard.revoked(device is Map<String, dynamic> ? device : null);
+        handler.next(error);
+        return;
+      }
+    }
+
     final isAuthError = error.response?.statusCode == 401;
     final isRefreshCall = options.extra[_extraAuthRefresh] == true;
     final alreadyRetried = options.extra['__retried_401'] == true;

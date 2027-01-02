@@ -34,6 +34,9 @@ migrate_working_dir/
 /coverage/
 /.kilo/
 /.env.mobile.json
+# Kunci API per edisi whitelabel (jangan commit: repo ini publik).
+/.env.*.json
+!/.env.*.example.json
 
 # Symbolication related
 app.*.symbols
@@ -46,3 +49,5 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+**/.gradle/

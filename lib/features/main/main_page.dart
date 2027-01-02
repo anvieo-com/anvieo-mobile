@@ -6,6 +6,7 @@ import '../absen/absen_page.dart';
 import '../profil/profil_page.dart';
 import '../ai_chat/widgets/garda_ai_chat_sheet.dart';
 import '../ai_chat/controllers/garda_ai_controller.dart';
+import '../../core/services/session_socket_service.dart';
 import 'widgets/main_nav_bar.dart';
 
 class MainPage extends StatefulWidget {
@@ -15,7 +16,7 @@ class MainPage extends StatefulWidget {
   State<MainPage> createState() => _MainPageState();
 }
 
-class _MainPageState extends State<MainPage> {
+class _MainPageState extends State<MainPage> with WidgetsBindingObserver {
   int _currentIndex = 0;
 
   final List<Widget> _pages = const [
@@ -30,6 +31,10 @@ class _MainPageState extends State<MainPage> {
   void initState() {
     super.initState();
     gardaAiController.addListener(_onGardaUpdate);
+    // Jaga koneksi notifikasi sesi: memberi tahu & mengeluarkan perangkat ini
+    // secara real-time bila akun diambil alih di perangkat lain.
+    WidgetsBinding.instance.addObserver(this);
+    SessionSocketService.instance.start();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final args = ModalRoute.of(context)?.settings.arguments as Map<String, dynamic>?;
       if (args != null && args['fromLogin'] == true) {
@@ -45,7 +50,17 @@ class _MainPageState extends State<MainPage> {
   @override
   void dispose() {
     gardaAiController.removeListener(_onGardaUpdate);
+    WidgetsBinding.instance.removeObserver(this);
+    SessionSocketService.instance.stop();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Kembali ke foreground: sambungkan ulang bila koneksi sempat terputus.
+    if (state == AppLifecycleState.resumed) {
+      SessionSocketService.instance.start();
+    }
   }
 
   void _onGardaUpdate() {

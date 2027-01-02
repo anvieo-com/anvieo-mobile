@@ -6,6 +6,9 @@ class ApiResponse<T> {
   final String message;
   final T? data;
   final Map<String, dynamic>? meta;
+  /// Field `errors` dari server (mis. info perangkat saat akun terikat di
+  /// perangkat lain / diambil alih).
+  final Map<String, dynamic>? errors;
 
   ApiResponse({
     required this.success,
@@ -13,6 +16,7 @@ class ApiResponse<T> {
     required this.message,
     this.data,
     this.meta,
+    this.errors,
   });
 
   factory ApiResponse.fromJson(Map<String, dynamic> json, T Function(Map<String, dynamic>)? fromData) {
@@ -22,6 +26,7 @@ class ApiResponse<T> {
       message: json['message'] ?? '',
       data: json['data'] != null && fromData != null ? fromData(json['data']) : json['data'],
       meta: json['meta'] is Map<String, dynamic> ? json['meta'] : null,
+      errors: json['errors'] is Map<String, dynamic> ? json['errors'] : null,
     );
   }
 
@@ -41,6 +46,52 @@ class ApiResponse<T> {
               : 'Server menolak permintaan (kode ${e.response!.statusCode}).',
     );
   }
+
+  /// Info perangkat yang sedang memakai akun, bila server mengirimkannya
+  /// di dalam `errors.device`.
+  BoundDeviceInfo? get boundDevice {
+    final device = errors?['device'];
+    return device is Map<String, dynamic> ? BoundDeviceInfo.fromJson(device) : null;
+  }
+
+  /// Alasan terstruktur dari server: `bound_other_device`, `session_taken_over`, dll.
+  String? get reason => errors?['reason']?.toString();
+}
+
+/// Ringkasan perangkat yang terikat ke akun (ditampilkan di modal ambil-alih
+/// dan pemberitahuan "akun dipakai di perangkat lain").
+class BoundDeviceInfo {
+  final String? deviceModel;
+  final String? osName;
+  final String? osVersion;
+  final String? appVersion;
+  final String? lastSeenAt;
+
+  BoundDeviceInfo({
+    this.deviceModel,
+    this.osName,
+    this.osVersion,
+    this.appVersion,
+    this.lastSeenAt,
+  });
+
+  factory BoundDeviceInfo.fromJson(Map<String, dynamic> json) {
+    return BoundDeviceInfo(
+      deviceModel: json['device_model']?.toString(),
+      osName: json['os_name']?.toString(),
+      osVersion: json['os_version']?.toString(),
+      appVersion: json['app_version']?.toString(),
+      // Login mengirim `last_login_at`/`device_bound_at`; takeover mengirim `taken_over_at`.
+      lastSeenAt: (json['taken_over_at'] ?? json['last_login_at'] ?? json['device_bound_at'])?.toString(),
+    );
+  }
+
+  /// "Samsung SM-A515 · Android 14"
+  String get deviceLabel {
+    final model = (deviceModel == null || deviceModel!.trim().isEmpty) ? 'Perangkat tidak dikenal' : deviceModel!.trim();
+    final os = [osName, osVersion].where((e) => e != null && e.trim().isNotEmpty).join(' ');
+    return os.isEmpty ? model : '$model · $os';
+  }
 }
 
 final RegExp _tenantSchemaPattern = RegExp(r'^tenant_[a-z0-9_]+$');
@@ -54,11 +105,15 @@ class LoginRequest {
   final DeviceInfoRequest deviceInfo;
   final String? tenantSchema;
 
+  /// Ambil alih akun dari perangkat yang sedang terikat (perangkat lama keluar).
+  final bool forceTakeover;
+
   LoginRequest({
     required this.username,
     required this.password,
     required this.deviceInfo,
     this.tenantSchema,
+    this.forceTakeover = false,
   });
 
   Map<String, dynamic> toJson() => {
@@ -66,6 +121,7 @@ class LoginRequest {
     'password': password,
     'device_info': deviceInfo.toJson(),
     if (isValidTenantSchema(tenantSchema)) 'tenant_schema': tenantSchema,
+    if (forceTakeover) 'force_takeover': true,
   };
 }
 
