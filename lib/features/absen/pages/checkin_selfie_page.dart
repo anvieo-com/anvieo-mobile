@@ -73,8 +73,10 @@ class _CheckinSelfiePageState extends State<CheckinSelfiePage> {
   Future<void> _initCamera() async {
     try {
       final cameras = await availableCameras();
+      // Halaman bisa sudah ditutup: jangan nyalakan kamera yang tidak akan dimatikan.
+      if (!mounted) return;
       if (cameras.isEmpty) {
-        if (mounted) setState(() => _cameraError = 'Tidak ada kamera');
+        setState(() => _cameraError = 'Tidak ada kamera');
         return;
       }
 
@@ -217,6 +219,7 @@ class _CheckinSelfiePageState extends State<CheckinSelfiePage> {
       final imageBase64 = base64Encode(
         await compute(prepareAttendancePhoto, bytes) ?? bytes,
       );
+      if (!mounted) return;
       final shiftId = widget.shiftId;
 
       // Verifikasi wajah terhadap FACE TEMPLATE terdaftar.
@@ -239,7 +242,9 @@ class _CheckinSelfiePageState extends State<CheckinSelfiePage> {
         // Ceklis hijau "Sesuai" → langsung kirim absen: foto dikembalikan ke
         // pemanggil (home) yang langsung memanggil clock-in.
         await Future.delayed(const Duration(milliseconds: 500));
-        if (mounted) {
+        // Bila pengguna baru saja menutup halaman, pop kedua akan menutup
+        // halaman di bawahnya.
+        if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) {
           Navigator.pop(context, 'data:image/jpeg;base64,$imageBase64');
         }
       } else {
@@ -327,29 +332,39 @@ class _CheckinSelfiePageState extends State<CheckinSelfiePage> {
     super.dispose();
   }
 
+  /// Setelah wajah cocok, absen langsung dikirim sehingga tidak bisa dibatalkan.
+  bool get _canClose => _state != _SelfieState.verified;
+
+  void _close() {
+    if (_canClose && (ModalRoute.of(context)?.isCurrent ?? false)) Navigator.pop(context);
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFF0F1923),
-      body: SafeArea(
-        child: Column(
-          children: [
-            _buildHeader(),
-            Expanded(
-              child: Center(
-                child: CircularFaceFrame(
-                  frameState: _frameState(),
-                  holdProgress: _holdProgress,
-                  cameraPreview: _isCameraReady && _cameraController != null
-                      ? _buildCameraPreview()
-                      : _cameraError != null
-                          ? _buildCameraError()
-                          : null,
+    return PopScope(
+      canPop: _canClose,
+      child: Scaffold(
+        backgroundColor: const Color(0xFF0F1923),
+        body: SafeArea(
+          child: Column(
+            children: [
+              _buildHeader(),
+              Expanded(
+                child: Center(
+                  child: CircularFaceFrame(
+                    frameState: _frameState(),
+                    holdProgress: _holdProgress,
+                    cameraPreview: _isCameraReady && _cameraController != null
+                        ? _buildCameraPreview()
+                        : _cameraError != null
+                            ? _buildCameraError()
+                            : null,
+                  ),
                 ),
               ),
-            ),
-            _buildBottomSection(),
-          ],
+              _buildBottomSection(),
+            ],
+          ),
         ),
       ),
     );
@@ -357,20 +372,33 @@ class _CheckinSelfiePageState extends State<CheckinSelfiePage> {
 
   Widget _buildHeader() {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 12, 24, 4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      padding: const EdgeInsets.fromLTRB(24, 4, 8, 4),
+      child: Row(
         children: [
-          Text(
-            widget.shiftName,
-            style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  widget.shiftName,
+                  style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${widget.locationName} • ${widget.workHours}',
+                  style: const TextStyle(color: Colors.white70, fontSize: 10.5),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: 2),
-          Text(
-            '${widget.locationName} • ${widget.workHours}',
-            style: const TextStyle(color: Colors.white70, fontSize: 10.5),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+          IconButton(
+            onPressed: _canClose ? _close : null,
+            tooltip: widget.isCheckOut ? 'Batal check-out' : 'Batal check-in',
+            color: Colors.white,
+            disabledColor: Colors.white24,
+            icon: const Icon(Icons.close_rounded, size: 24),
           ),
         ],
       ),
