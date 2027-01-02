@@ -120,3 +120,51 @@ class CutiModel {
     );
   }
 }
+
+/// Satu jenis cuti dari master di portal beserta kuota karyawan pada [year].
+class LeaveQuota {
+  final String name;
+  final String? description;
+  final bool isPaid;
+  final int year;
+  final int total;
+  final int used;
+
+  /// Hari yang sudah diajukan dan masih menunggu persetujuan.
+  final int pending;
+  final int remaining;
+
+  /// Data karyawan yang harus dilengkapi HR dulu sebelum jenis ini bisa diajukan.
+  final String? blockedReason;
+
+  const LeaveQuota({
+    required this.name,
+    this.description,
+    this.isPaid = true,
+    required this.year,
+    required this.total,
+    required this.used,
+    required this.pending,
+    required this.remaining,
+    this.blockedReason,
+  });
+
+  factory LeaveQuota.fromJson(Map<String, dynamic> json, {required int year}) {
+    int days(String key) => (json[key] as num?)?.toInt() ?? 0;
+    return LeaveQuota(
+      name: json['name']?.toString() ?? '',
+      description: json['description']?.toString(),
+      isPaid: json['is_paid'] != false,
+      year: (json['year'] as num?)?.toInt() ?? year,
+      total: days('total_days'),
+      used: days('used_days'),
+      pending: days('pending_days'),
+      remaining: days('remaining_days'),
+      blockedReason: json['blocked_reason']?.toString(),
+    );
+  }
+
+  /// HR belum mengisi jumlah harinya di portal.
+  bool get isUnset => total <= 0;
+  bool get canRequest => remaining > 0 && blockedReason == null;
+}

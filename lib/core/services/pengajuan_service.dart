@@ -44,6 +44,18 @@ class PengajuanService {
     }
   }
 
+  /// Satu ijin lengkap dengan foto buktinya, yang tidak ikut di daftar.
+  Future<ApiResponse> getIjin(String id) async {
+    try {
+      final response = await _client.dio.get('${AppConfig.pengajuanIjin}/$id');
+      return ApiResponse.fromJson(response.data, null);
+    } on DioException catch (e) {
+      return ApiResponse.fromDioError(e);
+    } catch (e) {
+      return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
+    }
+  }
+
   Future<ApiResponse> listCuti({int page = 1, int perPage = 20, String? status}) async {
     try {
       final queryParams = <String, dynamic>{
@@ -161,6 +173,25 @@ class PengajuanService {
     }
   }
 
+  /// Hari kerja yang terpakai dan apakah kuotanya cukup, tanpa menyimpan apa pun.
+  Future<ApiResponse> previewCuti({
+    required String leaveType,
+    required String startDate,
+    required String endDate,
+  }) async {
+    try {
+      final response = await _client.dio.get(
+        AppConfig.pengajuanCutiHitung,
+        queryParameters: {'leave_type': leaveType, 'start_date': startDate, 'end_date': endDate},
+      );
+      return ApiResponse.fromJson(response.data, null);
+    } on DioException catch (e) {
+      return ApiResponse.fromDioError(e);
+    } catch (e) {
+      return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
+    }
+  }
+
   Future<ApiResponse> updateCuti({
     required String id,
     required String leaveType,
@@ -195,9 +226,13 @@ class PengajuanService {
     }
   }
 
-  Future<ApiResponse> getLeaveTypes() async {
+  /// Jenis cuti yang aktif beserta kuota karyawan ini pada [year].
+  Future<ApiResponse> getLeaveTypes({required int year}) async {
     try {
-      final response = await _client.dio.get(AppConfig.pengajuanMasterTipeCuti);
+      final response = await _client.dio.get(
+        AppConfig.pengajuanMasterTipeCuti,
+        queryParameters: {'year': year},
+      );
       return ApiResponse.fromJson(response.data, null);
     } on DioException catch (e) {
       return ApiResponse.fromDioError(e);

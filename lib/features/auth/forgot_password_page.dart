@@ -4,7 +4,7 @@ import '../../core/theme/app_colors.dart';
 
 const _steps = [
   'Hubungi HR atau admin perusahaan Anda, lalu minta password akun Anda direset.',
-  'Masuk dengan ID karyawan Anda dan password sementara dari HR.',
+  'Masuk dengan No. HP atau email Anda dan password sementara dari HR.',
   'Buat password baru saat diminta. Setelah itu aplikasi bisa dipakai lagi.',
 ];
 
