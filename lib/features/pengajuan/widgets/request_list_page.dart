@@ -4,36 +4,9 @@ import '../../../core/api/api_models.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/widgets/state_panel.dart';
 import '../pengajuan_form_page.dart';
-
-/// Satu pengajuan yang siap ditampilkan di daftar dan lembar detailnya.
-class RequestEntry {
-  const RequestEntry({
-    required this.id,
-    required this.title,
-    required this.subtitle,
-    required this.reason,
-    required this.status,
-    required this.details,
-    this.note,
-    this.noteIcon,
-  });
-
-  final String id;
-  final String title;
-  final String subtitle;
-  final String reason;
-  final String status;
-
-  /// Baris lembar detail di bawah judul, tanggal, dan status. Isi yang kosong
-  /// tidak ditampilkan.
-  final List<(String, String?)> details;
-
-  /// Keterangan kecil di bawah kartu, mis. "Ada bukti foto".
-  final String? note;
-  final IconData? noteIcon;
-
-  bool get isPending => status.toLowerCase() == 'pending';
-}
+import 'request_card.dart';
+import 'request_detail_sheet.dart';
+import 'request_entry.dart';
 
 /// Halaman daftar pengajuan (Ijin, Dinas) dengan tombol membuat pengajuan baru.
 class RequestListPage extends StatefulWidget {
@@ -144,6 +117,9 @@ class RequestList extends StatefulWidget {
 
 class RequestListState extends State<RequestList> {
   List<RequestEntry> _entries = const [];
+
+  /// Null berarti semua status.
+  RequestState? _filter;
   bool _isLoading = true;
   String? _error;
 
@@ -186,7 +162,19 @@ class RequestListState extends State<RequestList> {
       color: AppColors.primary,
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
-        slivers: [_content()],
+        slivers: [
+          if (_error == null && _entries.isNotEmpty) ...[
+            SliverToBoxAdapter(child: RequestSummary(entries: _entries)),
+            SliverToBoxAdapter(
+              child: RequestStatusFilter(
+                entries: _entries,
+                selected: _filter,
+                onSelected: (value) => setState(() => _filter = value),
+              ),
+            ),
+          ],
+          _content(),
+        ],
       ),
     );
   }
@@ -213,32 +201,67 @@ class RequestListState extends State<RequestList> {
         ),
       );
     }
-    return SliverPadding(
-      padding: EdgeInsets.fromLTRB(16, 16, 16, widget.bottomPadding),
-      sliver: SliverList.separated(
-        itemCount: _entries.length,
-        separatorBuilder: (_, _) => const SizedBox(height: 12),
-        itemBuilder: (_, index) => _RequestCard(
-          entry: _entries[index],
-          icon: widget.icon,
-          color: widget.color,
-          onTap: () => _showDetail(_entries[index]),
+    final filter = _filter;
+    final matching = _entries.where((entry) => filter == null || entry.state == filter);
+    // Yang belum diputuskan di atas; sisanya tetap menurut tanggal dari server.
+    final shown = [...matching.where((entry) => entry.isPending), ...matching.where((entry) => !entry.isPending)];
+    String heading(RequestEntry entry) => entry.isPending ? 'Menunggu keputusan' : entry.monthLabel;
+    if (shown.isEmpty) {
+      return SliverFillRemaining(
+        hasScrollBody: false,
+        child: StatePanel(
+          icon: filter!.icon,
+          title: 'Tidak ada yang ${filter.label.toLowerCase()}',
+          message: 'Pilih "Semua" untuk melihat pengajuan lainnya.',
         ),
+      );
+    }
+    return SliverPadding(
+      padding: EdgeInsets.fromLTRB(16, 4, 16, widget.bottomPadding),
+      sliver: SliverList.builder(
+        itemCount: shown.length,
+        itemBuilder: (_, index) {
+          final entry = shown[index];
+          final startsGroup = index == 0 || heading(shown[index - 1]) != heading(entry);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (startsGroup)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(2, index == 0 ? 8 : 12, 2, 10),
+                  child: Text(
+                    heading(entry),
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.textSecondary),
+                  ),
+                ),
+              RequestCard(entry: entry, onTap: () => _showDetail(entry)),
+              const SizedBox(height: 12),
+            ],
+          );
+        },
       ),
     );
   }
 
   Future<void> _showDetail(RequestEntry entry) async {
-    final wantsDelete = await showModalBottomSheet<bool>(
+    final action = await showModalBottomSheet<RequestAction>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
       showDragHandle: true,
       backgroundColor: AppColors.surface,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
-      builder: (_) => _RequestDetail(entry: entry, icon: widget.icon, color: widget.color),
+      builder: (_) => RequestDetailSheet(entry: entry, color: widget.color),
     );
-    if (wantsDelete == true && mounted) await _delete(entry);
+    if (!mounted) return;
+    switch (action) {
+      case RequestAction.edit:
+        if (await entry.onEdit?.call(context) == true) await reload();
+      case RequestAction.delete:
+        await _delete(entry);
+      case null:
+        break;
+    }
   }
 
   Future<void> _delete(RequestEntry entry) async {
@@ -248,7 +271,7 @@ class RequestListState extends State<RequestList> {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: const Text('Hapus pengajuan?', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
         content: Text(
-          '${entry.title}, ${entry.subtitle}. Pengajuan yang dihapus tidak bisa dikembalikan.',
+          '${entry.type}, ${entry.dateLabel}. Pengajuan yang dihapus tidak bisa dikembalikan.',
           style: const TextStyle(fontSize: 13, color: AppColors.textSecondary, height: 1.4),
         ),
         actions: [
@@ -278,189 +301,3 @@ class RequestListState extends State<RequestList> {
   }
 }
 
-class _RequestCard extends StatelessWidget {
-  const _RequestCard({required this.entry, required this.icon, required this.color, required this.onTap});
-
-  final RequestEntry entry;
-  final IconData icon;
-  final Color color;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: AppColors.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: const BorderSide(color: AppColors.border),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _RequestHeader(entry: entry, icon: icon, color: color),
-              const SizedBox(height: 12),
-              Text(
-                entry.reason,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 13, color: AppColors.textPrimary, height: 1.4),
-              ),
-              if (entry.note case final note?) ...[
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Icon(entry.noteIcon, size: 14, color: AppColors.textSecondary),
-                    const SizedBox(width: 6),
-                    Text(note, style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-                  ],
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Ikon, judul, tanggal, dan status; sama di kartu dan di lembar detail.
-class _RequestHeader extends StatelessWidget {
-  const _RequestHeader({required this.entry, required this.icon, required this.color});
-
-  final RequestEntry entry;
-  final IconData icon;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Container(
-          width: 40,
-          height: 40,
-          decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(10)),
-          child: Icon(icon, color: color, size: 20),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                entry.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
-              ),
-              const SizedBox(height: 2),
-              Text(entry.subtitle, style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-            ],
-          ),
-        ),
-        const SizedBox(width: 8),
-        _StatusBadge(entry.status),
-      ],
-    );
-  }
-}
-
-class _StatusBadge extends StatelessWidget {
-  const _StatusBadge(this.status);
-
-  final String status;
-
-  @override
-  Widget build(BuildContext context) {
-    final (label, color) = switch (status.toLowerCase()) {
-      'approved' => ('Disetujui', const Color(0xFF15803D)),
-      'rejected' => ('Ditolak', const Color(0xFFB91C1C)),
-      'cancelled' || 'canceled' => ('Dibatalkan', AppColors.textSecondary),
-      _ => ('Menunggu', const Color(0xFFB45309)),
-    };
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(color: color.withValues(alpha: 0.10), borderRadius: BorderRadius.circular(20)),
-      child: Text(label, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: color)),
-    );
-  }
-}
-
-/// Menutup dengan `true` bila pengguna memilih Hapus.
-class _RequestDetail extends StatelessWidget {
-  const _RequestDetail({required this.entry, required this.icon, required this.color});
-
-  final RequestEntry entry;
-  final IconData icon;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _RequestHeader(entry: entry, icon: icon, color: color),
-            const SizedBox(height: 16),
-            const Divider(height: 1, color: AppColors.border),
-            const SizedBox(height: 8),
-            Flexible(
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final (label, value) in entry.details)
-                      if (value != null && value.isNotEmpty) _row(label, value),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            if (entry.isPending && entry.id.isNotEmpty)
-              OutlinedButton.icon(
-                onPressed: () => Navigator.pop(context, true),
-                icon: const Icon(Icons.delete_outline_rounded, size: 18),
-                label: const Text('Hapus Pengajuan'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.error,
-                  side: const BorderSide(color: AppColors.error),
-                ),
-              )
-            else
-              OutlinedButton(onPressed: () => Navigator.pop(context), child: const Text('Tutup')),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _row(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 104,
-            child: Text(label, style: const TextStyle(fontSize: 13, color: AppColors.textSecondary, height: 1.4)),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              value,
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppColors.textPrimary, height: 1.4),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}

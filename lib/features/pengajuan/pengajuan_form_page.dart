@@ -33,6 +33,9 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
   bool _isLoading = false;
   bool get _isEdit => widget.editItem != null;
 
+  /// Foto yang sudah tersimpan tetap dipakai server bila tidak diganti.
+  bool get _hasSavedPhoto => widget.editItem is IjinModel && (widget.editItem as IjinModel).hasPhoto;
+
   bool get _isIjin => widget.type == 'Ijin';
 
   /// Sakit / Dinas / Lembur: jenis terkunci sesuai menu yang dipilih
@@ -87,7 +90,8 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
       _dateController.text = _formatDate(DateTime.now());
     }
     if (_isIjin) _loadMasterTypes();
-    _capturePosition();
+    // Mengubah pengajuan tidak mengganti lokasi saat pertama diajukan.
+    if (!_isEdit) _capturePosition();
   }
 
   @override
@@ -142,7 +146,7 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
       // Jenis yang dipilih bisa saja baru dihapus dari master.
       if (!_isEdit && !_masterTypes.contains(_selectedType)) _selectedType = null;
     });
-    if (_needsEvidence && _position == null && _locationError == null) _capturePosition();
+    if (!_isEdit && _needsEvidence && _position == null && _locationError == null) _capturePosition();
   }
 
   // ── Pickers ──────────────────────────────────────────────────────
@@ -196,7 +200,7 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
             _endTimeController.clear();
             _applyTimeDefaults();
           });
-          if (_needsEvidence && _position == null && _locationError == null) {
+          if (!_isEdit && _needsEvidence && _position == null && _locationError == null) {
             _capturePosition();
           }
         },
@@ -341,14 +345,16 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
                   validator: (v) => v == null || v.trim().isEmpty ? 'Isi alasan pengajuan' : null,
                 ),
                 const SizedBox(height: 16),
-                CustomTextField(
-                  controller: _notesController,
-                  label: 'Catatan (opsional)',
-                  hint: 'Tambahkan catatan',
-                ),
-                const SizedBox(height: 16),
+                if (!_isEdit) ...[
+                  CustomTextField(
+                    controller: _notesController,
+                    label: 'Catatan (opsional)',
+                    hint: 'Tambahkan catatan',
+                  ),
+                  const SizedBox(height: 16),
+                ],
                 if (_needsEvidence) ...[_buildPhotoSection(), const SizedBox(height: 16)],
-                _buildLocationSection(),
+                if (!_isEdit) _buildLocationSection(),
               ],
             ),
           ),
@@ -465,7 +471,7 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Foto Bukti (wajib)',
+          _hasSavedPhoto ? 'Foto Bukti' : 'Foto Bukti (wajib)',
           style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: AppColors.textPrimary),
         ),
         const SizedBox(height: 6),
@@ -515,9 +521,12 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
                         children: [
                           const Icon(Icons.add_a_photo_outlined, size: 26, color: AppColors.textSecondary),
                           const SizedBox(height: 8),
-                          const Text(
-                            'Ambil foto atau pilih dari galeri',
-                            style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                          Text(
+                            _hasSavedPhoto
+                                ? 'Foto sebelumnya tetap dipakai.\nKetuk untuk menggantinya.'
+                                : 'Ambil foto atau pilih dari galeri',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
                           ),
                         ],
                       ),
@@ -584,7 +593,7 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
       );
       return;
     }
-    if (_needsEvidence && _photoBytes == null) {
+    if (_needsEvidence && _photoBytes == null && !_hasSavedPhoto) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Foto bukti wajib dilampirkan'), backgroundColor: AppColors.error),
       );
