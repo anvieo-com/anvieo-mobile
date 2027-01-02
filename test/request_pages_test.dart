@@ -2,10 +2,10 @@ import 'dart:convert';
 
 import 'package:anvieo_mobile/core/api/api_client.dart';
 import 'package:anvieo_mobile/features/dashboard/dashboard_page.dart';
-import 'package:anvieo_mobile/features/pengajuan/cuti_list_page.dart';
 import 'package:anvieo_mobile/features/pengajuan/ijin_list_page.dart';
 import 'package:anvieo_mobile/features/pengajuan/pengajuan_form_page.dart';
 import 'package:anvieo_mobile/features/pengajuan/request_labels.dart';
+import 'package:anvieo_mobile/features/pengajuan/widgets/request_card.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -39,22 +39,14 @@ const _trip = IjinListPage(title: 'Daftar Dinas', permissionType: 'dinas', exclu
 
 const _permits = {
   'items': [
-    {'id': '1', 'permission_type': 'Early Out', 'date': '2026-12-28', 'reason': 'Ban bocor', 'status': 'pending', 'start_time': '08:00', 'end_time': '10:00', 'has_photo': true},
+    {'id': '1', 'permission_type': 'Early Out', 'date': '2026-12-28', 'reason': 'Ban bocor', 'status': 'pending', 'start_time': '08:00', 'end_time': '10:30', 'has_photo': true, 'created_at': '2026-12-28T00:12:00Z'},
     {'id': '2', 'permission_type': 'Dinas', 'date': '2026-12-27', 'reason': 'Rapat', 'status': 'approved'},
+    {'id': '3', 'permission_type': 'Sakit', 'date': '2026-11-03', 'reason': 'Demam', 'status': 'rejected'},
   ],
 };
 
-const _leaves = {
-  'items': [
-    {'id': '1', 'leave_type': 'Annual', 'start_date': '2026-12-28', 'end_date': '2026-12-30', 'total_days': 3, 'reason': 'Acara keluarga di luar kota bersama orang tua dan saudara', 'status': 'pending', 'is_paid': true},
-  ],
-};
-
-const _balance = {
-  'items': [
-    {'total_days': 12, 'used_days': 3, 'carry_forward_days': 2, 'carry_forward_used': 1, 'remaining_days': 10},
-  ],
-};
+/// PNG 1×1.
+const _photo = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
 const _kpi = {
   'year': 2026,
@@ -72,10 +64,10 @@ void main() {
     FlutterSecureStorage.setMockInitialValues({});
     ApiClient.instance.dio.httpClientAdapter = api = _Api((options) {
       final path = options.path;
-      if (path.contains('balance')) return _balance;
       if (path.contains('kpi')) return _kpi;
       if (path.contains('tipe')) return const [];
-      return path.contains('cuti') ? _leaves : _permits;
+      if (path.endsWith('/ijin/1')) return const {'id': '1', 'attachment_photo': _photo};
+      return _permits;
     });
   });
 
@@ -102,25 +94,104 @@ void main() {
     expect(requestDateRange('2026-12-30', '2026-12-30'), '30 Des 2026');
     expect(permissionTypeLabel('early_out'), permissionTypeLabel('Early Out'));
     expect(leaveTypeLabel('Cuti Besar'), 'Cuti Besar');
+    expect(requestFullDate('2027-01-02'), 'Sabtu, 2 Januari 2027');
+    expect(requestDuration('08:00', '08:45'), '45 menit');
+    expect(requestDuration('08:00:00', '10:00:00'), '2 jam');
+    expect(requestDuration('22:00', '01:00'), isNull);
+    expect(requestDuration('08:00', null), isNull);
+    expect(requestTimestamp(''), isNull);
   });
 
   testWidgets('ijin dan dinas hanya menampilkan jenisnya sendiri', (tester) async {
     await open(tester, const IjinListPage());
     expect(find.text('Pulang Cepat'), findsOneWidget);
-    expect(find.text('28 Des 2026 • 08:00–10:00'), findsOneWidget);
+    expect(find.text('08:00–10:30 • 2 jam 30 menit'), findsOneWidget);
+    expect(find.text('Menunggu keputusan'), findsOneWidget);
+    expect(find.text('November 2026'), findsOneWidget);
     expect(find.text('Rapat'), findsNothing);
 
     await tester.pumpWidget(const SizedBox());
     await open(tester, _trip);
-    expect(find.text('27 Des 2026'), findsOneWidget);
+    expect(find.text('Rapat'), findsOneWidget);
     expect(find.text('Ban bocor'), findsNothing);
   });
 
-  testWidgets('pengajuan yang menunggu bisa dihapus dari detail', (tester) async {
-    await open(tester, const CutiListPage());
-    await tester.tap(find.text('Cuti Tahunan'));
+  testWidgets('saringan status menyisakan pengajuan dengan status itu', (tester) async {
+    await open(tester, const IjinListPage());
+    final chips = find.byType(RequestStatusFilter);
+    Future<void> choose(String label) async {
+      final chip = find.descendant(of: chips, matching: find.text(label));
+      await tester.ensureVisible(chip);
+      await settle(tester);
+      await tester.tap(chip);
+      await settle(tester);
+    }
+
+    await choose('Ditolak');
+    expect(find.text('Demam'), findsOneWidget);
+    expect(find.text('Ban bocor'), findsNothing);
+
+    await choose('Disetujui');
+    expect(find.text('Tidak ada yang disetujui'), findsOneWidget);
+
+    await choose('Semua');
+    expect(find.text('Ban bocor'), findsOneWidget);
+    expect(find.text('Demam'), findsOneWidget);
+  });
+
+  testWidgets('detail memuat rincian, foto bukti, dan riwayat', (tester) async {
+    await open(tester, const IjinListPage(), size: const Size(375, 1400));
+    expect(api.requests.where((r) => r.path.endsWith('/1')), isEmpty, reason: 'foto baru dimuat saat dibuka');
+    await tester.tap(find.text('Pulang Cepat'));
     await settle(tester);
-    await tester.tap(find.text('Hapus Pengajuan'));
+    expect(find.text('Menunggu persetujuan'), findsOneWidget);
+    expect(find.text('Senin, 28 Desember 2026'), findsOneWidget);
+    expect(find.text('2 jam 30 menit'), findsOneWidget);
+    expect(find.text('Diajukan ${requestTimestamp('2026-12-28T00:12:00Z')}'), findsOneWidget);
+    expect(find.byType(Image), findsOneWidget);
+
+    await tester.tap(find.byType(Image));
+    await settle(tester);
+    expect(find.byType(InteractiveViewer), findsOneWidget);
+    await tester.tap(find.byTooltip('Tutup'));
+    await settle(tester);
+    expect(find.text('Riwayat'), findsOneWidget);
+  });
+
+  testWidgets('foto yang gagal dimuat bisa dicoba lagi dan yang diputuskan tidak bisa dihapus', (tester) async {
+    final answer = api.answer;
+    api.answer = (options) => options.path.endsWith('/1') ? null : answer(options);
+    await open(tester, const IjinListPage(), size: const Size(375, 1400));
+    await tester.tap(find.text('Pulang Cepat'));
+    await settle(tester);
+    expect(find.text('Foto belum bisa dimuat'), findsOneWidget);
+    api.answer = answer;
+    await tester.tap(find.text('Coba lagi'));
+    await settle(tester);
+    expect(find.byType(Image), findsOneWidget);
+
+    Navigator.pop(tester.element(find.text('Riwayat')));
+    await settle(tester);
+    await tester.tap(find.text('Demam'));
+    await settle(tester);
+    expect(find.text('Pengajuan ditolak'), findsOneWidget);
+    expect(find.text('Foto bukti'), findsNothing);
+    expect(find.text('Hapus'), findsNothing);
+  });
+
+  testWidgets('detail muat di layar 320 px dengan huruf besar', (tester) async {
+    await open(tester, const IjinListPage(), size: const Size(320, 568), textScale: 1.4);
+    await tester.tap(find.text('Pulang Cepat'));
+    await settle(tester);
+    expect(find.text('Hapus'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('pengajuan yang menunggu bisa dihapus dari detail', (tester) async {
+    await open(tester, const IjinListPage());
+    await tester.tap(find.text('Pulang Cepat'));
+    await settle(tester);
+    await tester.tap(find.text('Hapus'));
     await settle(tester);
     await tester.tap(find.widgetWithText(TextButton, 'Hapus'));
     await settle(tester);
@@ -129,46 +200,13 @@ void main() {
   });
 
   testWidgets('daftar dimuat ulang setelah pengajuan terkirim', (tester) async {
-    await open(tester, const CutiListPage());
-    await tester.tap(find.text('Ajukan Cuti'));
+    await open(tester, const IjinListPage());
+    await tester.tap(find.text('Ajukan Ijin'));
     await settle(tester);
     final before = api.requests.length;
     Navigator.pop(tester.element(find.byType(PengajuanFormPage)), true);
     await settle(tester);
-    expect(api.requests.skip(before).single.path, endsWith('/cuti'));
-  });
-
-  testWidgets('formulir cuti menandai isian kosong dan mengirim kode aslinya', (tester) async {
-    await open(tester, const PengajuanFormPage(type: 'Cuti'));
-    // 12 + 2 sisa tahun lalu, terpakai 3 + 1.
-    expect(find.text('14 hari'), findsOneWidget);
-    expect(find.text('10 hari'), findsOneWidget);
-    expect(find.text('Pilih jenis pengajuan'), findsNothing);
-
-    await tester.tap(find.text('Kirim Pengajuan'));
-    await tester.pump();
-    expect(find.text('Pilih jenis pengajuan'), findsOneWidget);
-    expect(find.text('Isi alasan pengajuan'), findsOneWidget);
-    expect(api.requests.where((r) => r.method == 'POST'), isEmpty);
-
-    await tester.tap(find.text('Pilih jenis'));
-    await settle(tester);
-    await tester.tap(find.text('Cuti Tahunan'));
-    await settle(tester);
-    expect(find.text('Pilih jenis pengajuan'), findsNothing);
-    for (var i = 0; i < 2; i++) {
-      await tester.tap(find.byIcon(Icons.calendar_today_rounded).at(i));
-      await settle(tester);
-      await tester.tap(find.text('OK'));
-      await settle(tester);
-    }
-    expect(find.text('Lama cuti 1 hari'), findsOneWidget);
-    await tester.enterText(find.byType(TextFormField).first, 'Acara keluarga');
-    await tester.tap(find.text('Kirim Pengajuan'));
-    await settle(tester);
-    final sent = api.requests.singleWhere((r) => r.method == 'POST').data as Map;
-    expect(sent['leave_type'], 'Annual');
-    expect(sent['start_date'], matches(r'^\d{4}-\d{2}-\d{2}$'));
+    expect(api.requests.skip(before).single.path, endsWith('/ijin'));
   });
 
   testWidgets('My KPI memakai tahun berjalan dan bisa ganti tahun', (tester) async {
@@ -200,13 +238,69 @@ void main() {
     expect(find.text('83,4'), findsOneWidget);
   });
 
+  testWidgets('pilihan jenis ijin mengikuti master portal', (tester) async {
+    var types = <Map<String, Object?>>[
+      {'id': 1, 'code': 'pulang_awal', 'name': 'Pulang Awal', 'requires_photo': false},
+      {'id': 2, 'code': 'nikah', 'name': 'Menikah', 'requires_photo': true},
+    ];
+    api.answer = (options) => options.path.contains('tipe') ? types : _permits;
+    await open(tester, const PengajuanFormPage(type: 'Ijin'));
+    await tester.tap(find.text('Pilih jenis'));
+    await settle(tester);
+    expect(find.text('Pulang Awal'), findsOneWidget);
+    expect(find.text('Menikah'), findsOneWidget);
+    expect(find.text('Wajib foto bukti'), findsOneWidget);
+    expect(find.text('Terlambat'), findsNothing);
+
+    await tester.tap(find.text('Pulang Awal'));
+    await settle(tester);
+    expect(find.text('15:00'), findsOneWidget);
+    expect(find.textContaining('Foto Bukti'), findsNothing);
+
+    // Isian foto hanya muncul untuk jenis yang mewajibkannya, dan hilang lagi.
+    await tester.tap(find.text('Pulang Awal'));
+    await settle(tester);
+    await tester.tap(find.text('Menikah'));
+    await settle(tester);
+    expect(find.text('Foto Bukti (wajib)'), findsOneWidget);
+    await tester.tap(find.text('Menikah'));
+    await settle(tester);
+    await tester.tap(find.text('Pulang Awal'));
+    await settle(tester);
+    expect(find.textContaining('Foto Bukti'), findsNothing);
+
+    // Jenis dihapus dari master: halaman yang dibuka lagi tidak menampilkannya.
+    types = [types.last];
+    await tester.pumpWidget(const SizedBox());
+    await open(tester, const PengajuanFormPage(type: 'Ijin'));
+    await tester.tap(find.text('Pilih jenis'));
+    await settle(tester);
+    expect(find.text('Pulang Awal'), findsNothing);
+    expect(find.text('Menikah'), findsOneWidget);
+  });
+
+  testWidgets('master kosong atau gagal tidak diganti daftar bawaan', (tester) async {
+    await open(tester, const PengajuanFormPage(type: 'Ijin'));
+    expect(find.text('Belum ada jenis ijin yang aktif. Hubungi HR.'), findsOneWidget);
+    await tester.tap(find.text('Pilih jenis'), warnIfMissed: false);
+    await settle(tester);
+    expect(find.text('Pilih Jenis Ijin'), findsNothing);
+
+    api.answer = (_) => const [
+          {'id': 1, 'code': 'lainnya', 'name': 'Lainnya', 'requires_photo': false},
+        ];
+    await tester.tap(find.text('Coba lagi'));
+    await settle(tester);
+    await tester.tap(find.text('Pilih jenis'));
+    await settle(tester);
+    expect(find.text('Lainnya'), findsOneWidget);
+  });
+
   for (final (name, page) in <(String, Widget)>[
     ('ijin', const IjinListPage()),
     ('dinas', _trip),
-    ('cuti', const CutiListPage()),
     ('KPI', const DashboardPage()),
     ('formulir ijin', const PengajuanFormPage(type: 'Ijin')),
-    ('formulir cuti', const PengajuanFormPage(type: 'Cuti')),
   ]) {
     testWidgets('$name muat di layar 320 px dengan huruf besar', (tester) async {
       await open(tester, page, size: const Size(320, 2400), textScale: 1.4);

@@ -1,10 +1,11 @@
+import 'package:dio/dio.dart';
+
 class ApiResponse<T> {
   final bool success;
   final int code;
   final String message;
   final T? data;
   final Map<String, dynamic>? meta;
-
   /// Field `errors` dari server (mis. info perangkat saat akun terikat di
   /// perangkat lain / diambil alih).
   final Map<String, dynamic>? errors;
@@ -26,6 +27,23 @@ class ApiResponse<T> {
       data: json['data'] != null && fromData != null ? fromData(json['data']) : json['data'],
       meta: json['meta'] is Map<String, dynamic> ? json['meta'] : null,
       errors: json['errors'] is Map<String, dynamic> ? json['errors'] : null,
+    );
+  }
+
+  /// Permintaan gagal: pesan penolakan dari server, atau keterangan koneksi.
+  factory ApiResponse.fromDioError(DioException e) {
+    final body = e.response?.data;
+    // Penolakan sesi memakai `detail`, jawaban lain memakai `message`.
+    final reason = body is Map ? body['message'] ?? body['detail'] : null;
+    final message = reason is String ? reason : '';
+    return ApiResponse(
+      success: false,
+      code: e.response?.statusCode ?? 500,
+      message: message.isNotEmpty
+          ? message
+          : e.response == null
+              ? 'Tidak dapat terhubung ke server. Periksa koneksi internet Anda.'
+              : 'Server menolak permintaan (kode ${e.response!.statusCode}).',
     );
   }
 
@@ -193,6 +211,9 @@ class LoginResponseData {
   final bool isRegistered;
   final bool faceRegistered;
   final bool deviceBound;
+
+  /// Password baru direset HR: server menolak semua permintaan sampai diganti.
+  final bool mustChangePassword;
   final String? avatar;
   final Map<String, dynamic>? unitBisnis;
   final Map<String, dynamic>? wilayah;
@@ -211,6 +232,7 @@ class LoginResponseData {
     required this.isRegistered,
     required this.faceRegistered,
     required this.deviceBound,
+    this.mustChangePassword = false,
     this.avatar,
     this.unitBisnis,
     this.wilayah,
@@ -233,6 +255,7 @@ class LoginResponseData {
       isRegistered: json['is_registered'] == true || json['is_registered'] == 1,
       faceRegistered: json['face_registered'] == true || json['face_registered'] == 1,
       deviceBound: json['device_bound'] == true || json['device_bound'] == 1,
+      mustChangePassword: json['must_change_password'] == true,
       avatar: json['avatar']?.toString(),
       unitBisnis: json['unit_bisnis'] is Map<String, dynamic> ? json['unit_bisnis'] : null,
       wilayah: json['wilayah'] is Map<String, dynamic> ? json['wilayah'] : null,

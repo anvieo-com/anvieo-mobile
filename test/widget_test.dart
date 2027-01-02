@@ -59,7 +59,6 @@ void _mockPrerequisitesSatisfied(WidgetTester tester) {
     messenger.setMockMethodCallHandler(permissions, null);
   });
 }
-
 void main() {
   late Directory databaseDir;
 
@@ -132,7 +131,6 @@ void main() {
     expect(find.text('Koneksi Internet'), findsOneWidget);
     expect(find.byType(LoginPage), findsNothing);
   });
-
   testWidgets('Dokumen login bisa dibaca sebelum masuk', (tester) async {
     _disableAnimations(tester);
     tester.view.devicePixelRatio = 1;

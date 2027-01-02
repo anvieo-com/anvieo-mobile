@@ -13,10 +13,14 @@ import 'package:material_ui/material_ui.dart';
 class _Api implements HttpClientAdapter {
   Map<String, Object?> answer = {};
   var calls = 0;
+  Object? scope;
 
   @override
   Future<ResponseBody> fetch(RequestOptions options, Stream<Uint8List>? _, Future<void>? _) async {
-    if (options.path.endsWith('/attendance/locations')) calls++;
+    if (options.path.endsWith('/attendance/locations')) {
+      calls++;
+      scope = options.queryParameters['scope'];
+    }
     return ResponseBody.fromString(jsonEncode(answer), 200, headers: {
       Headers.contentTypeHeader: [Headers.jsonContentType],
     });
@@ -65,6 +69,7 @@ void main() {
     final names = [for (final marker in markers) if (marker.child case final AttendancePointMarker point) point.name];
     expect(names, ['Agnia Guesthouse', 'Lobi']);
     expect(find.textContaining('Lobi • '), findsOneWidget);
+    expect(api.scope, 'wilayah');
   });
 
   testWidgets('titik yang jauh dibuka lewat kartu titik terdekat', (tester) async {
@@ -77,8 +82,44 @@ void main() {
     expect(find.byType(AttendancePointMarker), findsOneWidget);
   });
 
+  testWidgets('titik di wilayah dibuka satu per satu dari dekat', (tester) async {
+    const far = {'id': 'b', 'name': 'Agnia Bistro', 'type': 'cabang', 'lat': -6.9500, 'lng': 107.6600, 'radius': 20};
+    api.answer = _points([_branch, far]);
+    await open(tester);
+    expect(find.byType(AttendancePointMarker), findsNothing);
+
+    String shown() => tester.widget<AttendancePointMarker>(find.byType(AttendancePointMarker)).name;
+    await tester.tap(find.text('Lihat 2 titik'));
+    await tester.pump();
+    expect(shown(), 'Agnia Guesthouse');
+
+    await tester.tap(find.text('1/2 Berikutnya'));
+    await tester.pump();
+    expect(shown(), 'Agnia Bistro');
+
+    await tester.tap(find.text('2/2 Berikutnya'));
+    await tester.pump();
+    expect(shown(), 'Agnia Guesthouse');
+  });
+
+  testWidgets('peta bawaan satelit dan bisa diganti ke normal', (tester) async {
+    api.answer = _points([_approved]);
+    await open(tester);
+    String url() => tester.widget<TileLayer>(find.byType(TileLayer)).urlTemplate!;
+    expect(url(), contains('World_Imagery'));
+
+    await tester.tap(find.byTooltip('Peta normal'));
+    await tester.pump();
+    expect(url(), contains('openstreetmap'));
+    expect(find.byType(AttendancePointMarker), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Peta satelit'));
+    await tester.pump();
+    expect(url(), contains('World_Imagery'));
+  });
+
   testWidgets('cabang tanpa titik dan kegagalan memuat dibedakan', (tester) async {
-    api.answer = {'success': false, 'code': 500, 'message': 'Gagal', 'data': null};
+    api.answer = {'success': false, 'code': 500, 'message': 'Titik absen cabang gagal dimuat.', 'data': null};
     await open(tester);
     expect(find.textContaining('gagal dimuat'), findsOneWidget);
 
@@ -88,7 +129,7 @@ void main() {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
       await tester.pump(const Duration(milliseconds: 20));
     }
-    expect(find.text('Cabang Anda belum punya titik absen.'), findsOneWidget);
+    expect(find.text('Belum ada titik absen di wilayah Anda.'), findsOneWidget);
     expect(api.calls, 2);
   });
 }

@@ -4,10 +4,10 @@ import '../home/home_page.dart';
 import '../dashboard/dashboard_page.dart';
 import '../absen/absen_page.dart';
 import '../profil/profil_page.dart';
-import '../home/widgets/garda_ai_sphere.dart';
 import '../ai_chat/widgets/garda_ai_chat_sheet.dart';
 import '../ai_chat/controllers/garda_ai_controller.dart';
 import '../../core/services/session_socket_service.dart';
+import 'widgets/main_nav_bar.dart';
 
 class MainPage extends StatefulWidget {
   const MainPage({super.key});
@@ -153,57 +153,10 @@ class _MainPageState extends State<MainPage> with WidgetsBindingObserver {
         children: [
           Scaffold(
             body: IndexedStack(index: activePageIndex, children: _pages),
-            bottomNavigationBar: BottomNavigationBar(
-              currentIndex: (_currentIndex >= 0 && _currentIndex < _pages.length) ? _currentIndex : 0,
-              type: BottomNavigationBarType.fixed,
-              selectedFontSize: 11,
-              unselectedFontSize: 11,
-              onTap: (i) {
-                if (i == 2) {
-                  gardaAiController.openChat();
-                } else {
-                  setState(() => _currentIndex = i);
-                }
-              },
-              items: [
-                const BottomNavigationBarItem(
-                  icon: Icon(Icons.home_outlined),
-                  activeIcon: Icon(Icons.home_rounded),
-                  label: 'Home',
-                ),
-                const BottomNavigationBarItem(
-                  icon: Icon(Icons.analytics_outlined),
-                  activeIcon: Icon(Icons.analytics_rounded),
-                  label: 'My KPI',
-                ),
-                BottomNavigationBarItem(
-                  icon: Transform.translate(
-                    offset: const Offset(0, -2),
-                    child: GardaAiSphere(
-                      size: 38,
-                      onTap: () => gardaAiController.openChat(),
-                    ),
-                  ),
-                  activeIcon: Transform.translate(
-                    offset: const Offset(0, -2),
-                    child: GardaAiSphere(
-                      size: 38,
-                      onTap: () => gardaAiController.openChat(),
-                    ),
-                  ),
-                  label: '',
-                ),
-                const BottomNavigationBarItem(
-                  icon: Icon(Icons.history_rounded),
-                  activeIcon: Icon(Icons.history_rounded),
-                  label: 'Riwayat',
-                ),
-                const BottomNavigationBarItem(
-                  icon: Icon(Icons.person_outline_rounded),
-                  activeIcon: Icon(Icons.person_rounded),
-                  label: 'Profil',
-                ),
-              ],
+            bottomNavigationBar: MainNavBar(
+              currentIndex: activePageIndex,
+              onSelect: (i) => setState(() => _currentIndex = i),
+              onOpenAi: gardaAiController.openChat,
             ),
           ),
           const GardaAiChatSheet(),

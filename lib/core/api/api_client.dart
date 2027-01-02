@@ -76,6 +76,9 @@ class ApiClient {
 
   Dio get dio => _dio;
 
+  /// Dipanggil saat server menolak sesi ini karena passwordnya baru direset HR.
+  VoidCallback? onPasswordReset;
+
   Future<void> _onRequest(RequestOptions options, RequestInterceptorHandler handler) async {
     final timestamp = (DateTime.now().millisecondsSinceEpoch ~/ 1000).toString();
     options.headers[AppConfig.apiKeyHeader] = AppConfig.apiKey;
@@ -83,8 +86,9 @@ class ApiClient {
 
     // Request refresh-token tidak memakai Bearer access token (yang lama
     // justru expired) — cegah header basi ikut terkirim.
+    // Request yang membawa token sendiri (ganti password sementara) dibiarkan.
     final isRefreshCall = options.extra[_extraAuthRefresh] == true;
-    if (!isRefreshCall) {
+    if (!isRefreshCall && !options.headers.containsKey('Authorization')) {
       final token = await _storage.read(key: AppConfig.keyAccessToken);
       if (token != null && token.isNotEmpty) {
         options.headers['Authorization'] = 'Bearer $token';
@@ -99,6 +103,10 @@ class ApiClient {
   }
 
   Future<void> _onError(DioException error, ErrorInterceptorHandler handler) async {
+    if (error.response?.headers.value('x-password-change-required') == 'true') {
+      onPasswordReset?.call();
+    }
+
     final options = error.requestOptions;
 
     // Akun diambil alih di perangkat lain: middleware membalas 409 dengan

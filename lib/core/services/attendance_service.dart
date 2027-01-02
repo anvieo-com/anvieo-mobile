@@ -388,12 +388,31 @@ class AttendanceService {
 
   /// Titik lokasi absensi (gudang/workshop) untuk halaman peta check-in.
   /// Item: {id, name, type, address, lat, lng, timezone}.
-  Future<ApiResponse> getAttendanceLocations() async {
+  /// [region]: sertakan titik semua cabang di kota/kabupaten yang sama, hanya untuk dilihat.
+  Future<ApiResponse> getAttendanceLocations({bool region = false}) async {
     try {
-      final response = await _client.dio.get(AppConfig.attendanceLocations);
+      final response = await _client.dio.get(
+        AppConfig.attendanceLocations,
+        queryParameters: region ? {'scope': 'wilayah'} : null,
+      );
       return ApiResponse.fromJson(response.data, null);
     } on DioException catch (e) {
-      return ApiResponse(success: false, code: e.response?.statusCode ?? 500, message: e.message ?? 'Error');
+      return ApiResponse.fromDioError(e);
+    } catch (e) {
+      return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
+    }
+  }
+
+  /// Cek titik sebelum formulir dibuka: 409 bila sudah ada titik absensi dalam 20 meter.
+  Future<ApiResponse> checkLocation({required double lat, required double lng}) async {
+    try {
+      final response = await _client.dio.post(
+        AppConfig.attendanceCheckLocation,
+        data: {'lat': lat, 'lng': lng},
+      );
+      return ApiResponse.fromJson(response.data, null);
+    } on DioException catch (e) {
+      return ApiResponse.fromDioError(e);
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }
@@ -434,7 +453,7 @@ class AttendanceService {
       final response = await _client.dio.post(AppConfig.attendanceRequestLocation, data: data);
       return ApiResponse.fromJson(response.data, null);
     } on DioException catch (e) {
-      return ApiResponse(success: false, code: e.response?.statusCode ?? 500, message: e.message ?? 'Error');
+      return ApiResponse.fromDioError(e);
     } catch (e) {
       return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
     }

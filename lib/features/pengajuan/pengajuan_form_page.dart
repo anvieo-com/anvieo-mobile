@@ -10,6 +10,7 @@ import '../../core/widgets/custom_button.dart';
 import '../../core/services/pengajuan_service.dart';
 import 'models/pengajuan_models.dart';
 import 'request_labels.dart';
+import 'widgets/picker_field.dart';
 
 class PengajuanFormPage extends StatefulWidget {
   final String type;
@@ -24,7 +25,6 @@ class PengajuanFormPage extends StatefulWidget {
 class _PengajuanFormPageState extends State<PengajuanFormPage> {
   final _formKey = GlobalKey<FormState>();
   final _dateController = TextEditingController();
-  final _endDateController = TextEditingController();
   final _startTimeController = TextEditingController();
   final _endTimeController = TextEditingController();
   final _reasonController = TextEditingController();
@@ -33,36 +33,37 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
   bool _isLoading = false;
   bool get _isEdit => widget.editItem != null;
 
-  static const _permissionTypes = ['Ijin', 'Sakit', 'Dinas', 'Lembur'];
-  bool get _isPermissionForm => _permissionTypes.contains(widget.type);
+  /// Foto yang sudah tersimpan tetap dipakai server bila tidak diganti.
+  bool get _hasSavedPhoto => widget.editItem is IjinModel && (widget.editItem as IjinModel).hasPhoto;
+
   bool get _isIjin => widget.type == 'Ijin';
-  bool get _isCuti => widget.type == 'Cuti';
 
   /// Sakit / Dinas / Lembur: jenis terkunci sesuai menu yang dipilih
   /// dan wajib melampirkan foto sebagai bukti.
   bool get _fixedEvidenceType =>
       widget.type == 'Sakit' || widget.type == 'Dinas' || widget.type == 'Lembur';
 
-  /// Jenis dari master API yang menandai requires_photo juga ikut
-  /// mewajibkan foto bukti (mis. Sakit/Dinas/Lembur lewat menu Ijin).
+  /// Pilihan jenis ijin hanya dari master di portal (Human Resource > Cuti & Perizinan > Tipe
+  /// Izin), termasuk jenis mana yang mewajibkan foto bukti.
   final Map<String, bool> _masterRequiresPhoto = {};
+  final Map<String, String> _masterCodes = {};
   List<String> _masterTypes = const [];
+  bool _typesLoading = false;
+  String? _typesError;
   bool get _needsEvidence =>
       _fixedEvidenceType ||
       (_selectedType != null && (_masterRequiresPhoto[_selectedType] ?? false));
 
-  static const _ijinTypes = ['Late', 'Early Out', 'Personal', 'Keluar'];
-  static const _cutiTypes = ['Annual', 'Sick', 'Maternity', 'Paternity', 'Personal'];
 
-  /// Jam default per jenis: dari jam berapa sampai jam berapa.
+  /// Jam usulan menurut kode jenis di master; jenis lain memakai 08:00–17:00.
   static const _defaultTimes = <String, List<String>>{
-    'Late': ['08:00', '17:00'],
-    'Early Out': ['08:00', '15:00'],
-    'Personal': ['08:00', '12:00'],
-    'Keluar': ['08:00', '12:00'],
-    'Sakit': ['08:00', '17:00'],
-    'Dinas': ['08:00', '17:00'],
-    'Lembur': ['17:00', '20:00'],
+    'early_out': ['08:00', '15:00'],
+    'pulang_awal': ['08:00', '15:00'],
+    'personal': ['08:00', '12:00'],
+    'keperluan_pribadi': ['08:00', '12:00'],
+    'keluar': ['08:00', '12:00'],
+    'keluar_kantor': ['08:00', '12:00'],
+    'lembur': ['17:00', '20:00'],
   };
 
   Uint8List? _photoBytes;
@@ -70,63 +71,32 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
   Position? _position;
   String? _locationError;
 
-  int? _totalQuota;
-  int? _usedDays;
-  int? _remainingDays;
-  bool _quotaLoaded = false;
-
-  int? get _remaining => _remainingDays;
-  bool get _quotaExhausted => _quotaLoaded && (_remaining ?? 0) <= 0;
-
-  int? _selectedDays() {
-    final start = DateTime.tryParse(_dateController.text.trim());
-    final end = DateTime.tryParse(_endDateController.text.trim());
-    if (start == null || end == null) return null;
-    if (end.isBefore(start)) return null;
-    return end.difference(start).inDays + 1;
-  }
-
-  bool get _overQuota {
-    final days = _selectedDays();
-    if (days == null || !_quotaLoaded || _remaining == null) return false;
-    return days > _remaining!;
-  }
-
   @override
   void initState() {
     super.initState();
     if (_fixedEvidenceType) _selectedType = widget.type;
     if (_isEdit) {
-      if (_isPermissionForm && widget.editItem is IjinModel) {
+      if (widget.editItem is IjinModel) {
         final item = widget.editItem as IjinModel;
         _selectedType = item.permissionType;
         _dateController.text = item.date;
         _startTimeController.text = item.startTime ?? '';
         _endTimeController.text = item.endTime ?? '';
         _reasonController.text = item.reason;
-      } else if (_isCuti && widget.editItem is CutiModel) {
-        final item = widget.editItem as CutiModel;
-        _selectedType = item.leaveType;
-        _dateController.text = item.startDate;
-        _endDateController.text = item.endDate;
-        _reasonController.text = item.reason;
       }
     }
-    if (_isPermissionForm) {
-      _applyTimeDefaults();
-      if (_dateController.text.isEmpty) {
-        _dateController.text = _formatDate(DateTime.now());
-      }
+    _applyTimeDefaults();
+    if (_dateController.text.isEmpty) {
+      _dateController.text = _formatDate(DateTime.now());
     }
     if (_isIjin) _loadMasterTypes();
-    if (_isCuti) _loadCutiBalance();
-    if (_isPermissionForm) _capturePosition();
+    // Mengubah pengajuan tidak mengganti lokasi saat pertama diajukan.
+    if (!_isEdit) _capturePosition();
   }
 
   @override
   void dispose() {
     _dateController.dispose();
-    _endDateController.dispose();
     _startTimeController.dispose();
     _endTimeController.dispose();
     _reasonController.dispose();
@@ -134,63 +104,49 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
     super.dispose();
   }
 
-  String _typeLabel(String code) => _isCuti ? leaveTypeLabel(code) : permissionTypeLabel(code);
+  /// Nama dari master ditulis apa adanya supaya sama dengan di portal.
+  String _typeLabel(String code) => _masterTypes.contains(code) ? code : permissionTypeLabel(code);
 
   String _formatDate(DateTime d) =>
       '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
-  List<String> get _currentTypes {
-    if (_isCuti) return _cutiTypes;
-    return _masterTypes.isNotEmpty ? _masterTypes : _ijinTypes;
-  }
+  List<String> get _currentTypes => _masterTypes;
 
   void _applyTimeDefaults() {
     if (_startTimeController.text.isNotEmpty && _endTimeController.text.isNotEmpty) return;
-    final defaults = _defaultTimes[_selectedType] ?? ['08:00', '17:00'];
+    final code = _masterCodes[_selectedType] ?? _selectedType?.toLowerCase();
+    final defaults = _defaultTimes[code] ?? ['08:00', '17:00'];
     _startTimeController.text = defaults[0];
     _endTimeController.text = defaults[1];
   }
 
   Future<void> _loadMasterTypes() async {
+    setState(() {
+      _typesLoading = true;
+      _typesError = null;
+    });
     final result = await pengajuanService.getListTipeIjin();
-    if (!mounted || !result.success || result.data == null) return;
-    final raw = (result.data as List<dynamic>? ?? [])
-        .whereType<Map<String, dynamic>>()
-        .toList();
-    final names = raw
-        .map((e) => e['name']?.toString())
-        .whereType<String>()
-        .toList();
-    if (!mounted || names.isEmpty) return;
-    setState(() {
-      _masterTypes = names;
-      for (final item in raw) {
-        _masterRequiresPhoto[item['name']?.toString() ?? ''] = item['requires_photo'] == true;
-      }
-    });
-    if (_needsEvidence && _position == null && _locationError == null) _capturePosition();
-  }
-
-  Future<void> _loadCutiBalance() async {
-    final result = await pengajuanService.getLeaveBalance(year: DateTime.now().year);
     if (!mounted) return;
-    int total = 0, used = 0, remaining = 0;
-    if (result.success && result.data is Map<String, dynamic>) {
-      final items = (result.data['items'] as List<dynamic>? ?? [])
-          .whereType<Map<String, dynamic>>();
-      for (final item in items) {
-        total += ((item['total_days'] as num?)?.toInt() ?? 0) + ((item['carry_forward_days'] as num?)?.toInt() ?? 0);
-        used += ((item['used_days'] as num?)?.toInt() ?? 0) + ((item['carry_forward_used'] as num?)?.toInt() ?? 0);
-        // Sisa dari server sudah termasuk sisa tahun lalu.
-        remaining += (item['remaining_days'] as num?)?.toInt() ?? 0;
-      }
-    }
+    final data = result.data;
     setState(() {
-      _totalQuota = total;
-      _usedDays = used;
-      _remainingDays = remaining;
-      _quotaLoaded = true;
+      _typesLoading = false;
+      if (!result.success || data is! List) {
+        _typesError = result.message.isEmpty ? 'Jenis ijin gagal dimuat.' : result.message;
+        return;
+      }
+      _masterRequiresPhoto.clear();
+      _masterCodes.clear();
+      for (final item in data.whereType<Map<String, dynamic>>()) {
+        final name = item['name']?.toString() ?? '';
+        if (name.isEmpty) continue;
+        _masterRequiresPhoto[name] = item['requires_photo'] == true;
+        _masterCodes[name] = item['code']?.toString().toLowerCase() ?? '';
+      }
+      _masterTypes = _masterRequiresPhoto.keys.toList();
+      // Jenis yang dipilih bisa saja baru dihapus dari master.
+      if (!_isEdit && !_masterTypes.contains(_selectedType)) _selectedType = null;
     });
+    if (!_isEdit && _needsEvidence && _position == null && _locationError == null) _capturePosition();
   }
 
   // ── Pickers ──────────────────────────────────────────────────────
@@ -232,7 +188,7 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
       builder: (_) => _TypeSelectorSheet(
-        title: _isCuti ? 'Pilih Jenis Cuti' : 'Pilih Jenis ${widget.type}',
+        title: 'Pilih Jenis ${widget.type}',
         options: _currentTypes,
         selected: _selectedType,
         labelOf: _typeLabel,
@@ -244,7 +200,7 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
             _endTimeController.clear();
             _applyTimeDefaults();
           });
-          if (_needsEvidence && _position == null && _locationError == null) {
+          if (!_isEdit && _needsEvidence && _position == null && _locationError == null) {
             _capturePosition();
           }
         },
@@ -377,10 +333,6 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (_isCuti) ...[
-                  _buildQuotaInfo(),
-                  const SizedBox(height: 16),
-                ],
                 _buildTypeField(),
                 const SizedBox(height: 16),
                 _buildDateFields(),
@@ -393,17 +345,16 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
                   validator: (v) => v == null || v.trim().isEmpty ? 'Isi alasan pengajuan' : null,
                 ),
                 const SizedBox(height: 16),
-                CustomTextField(
-                  controller: _notesController,
-                  label: 'Catatan (opsional)',
-                  hint: 'Tambahkan catatan',
-                ),
-                if (_isPermissionForm) ...[
+                if (!_isEdit) ...[
+                  CustomTextField(
+                    controller: _notesController,
+                    label: 'Catatan (opsional)',
+                    hint: 'Tambahkan catatan',
+                  ),
                   const SizedBox(height: 16),
-                  _buildPhotoSection(),
-                  const SizedBox(height: 16),
-                  _buildLocationSection(),
                 ],
+                if (_needsEvidence) ...[_buildPhotoSection(), const SizedBox(height: 16)],
+                if (!_isEdit) _buildLocationSection(),
               ],
             ),
           ),
@@ -417,105 +368,14 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
             top: false,
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-              child: _isCuti && _quotaExhausted
-                  ? _buildQuotaHabisBanner()
-                  : CustomButton(
-                      text: _isEdit ? 'Simpan Perubahan' : 'Kirim Pengajuan',
-                      isLoading: _isLoading,
-                      onPressed: _submit,
-                    ),
+              child: CustomButton(
+                text: _isEdit ? 'Simpan Perubahan' : 'Kirim Pengajuan',
+                isLoading: _isLoading,
+                onPressed: _submit,
+              ),
             ),
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _buildQuotaInfo() {
-    if (!_quotaLoaded) {
-      return Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: AppColors.primary.withValues(alpha: 0.05),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: AppColors.border.withValues(alpha: 0.6)),
-        ),
-        child: const Row(
-          children: [
-            SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.primary)),
-            SizedBox(width: 10),
-            Expanded(
-              child: Text('Memuat saldo cuti...', style: TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-            ),
-          ],
-        ),
-      );
-    }
-
-    final remaining = _remainingDays ?? 0;
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Saldo Cuti ${DateTime.now().year}',
-            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.textPrimary),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              _quotaItem('Total', _totalQuota ?? 0, AppColors.textPrimary),
-              _quotaItem('Terpakai', _usedDays ?? 0, AppColors.textPrimary),
-              _quotaItem('Sisa', remaining, remaining > 0 ? AppColors.success : AppColors.error),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _quotaItem(String label, int days, Color color) {
-    return Expanded(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: const TextStyle(fontSize: 12, color: AppColors.textSecondary)),
-          const SizedBox(height: 2),
-          Text('$days hari', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: color)),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildQuotaHabisBanner() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: AppColors.error.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.error.withValues(alpha: 0.3)),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.block_rounded, color: AppColors.error, size: 20),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              _isEdit
-                  ? 'Kuota cuti tahun ini sudah habis. Pengajuan tidak dapat diubah.'
-                  : 'Kuota cuti tahun ini sudah habis. Anda tidak dapat mengajukan cuti lagi.',
-              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.error),
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -523,13 +383,33 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
   /// Ketuk untuk memilih jenis. Dinas, Sakit, dan Lembur jenisnya sudah terkunci
   /// oleh menu yang dibuka.
   Widget _buildTypeField() {
-    return _PickerField(
-      label: _isCuti ? 'Jenis Cuti' : 'Jenis Pengajuan',
-      hint: 'Pilih jenis',
-      icon: _isCuti ? Icons.event_busy_rounded : _typeIcon(widget.type),
+    final noChoices = _isIjin && _masterTypes.isEmpty;
+    final field = PickerField(
+      label: 'Jenis Pengajuan',
+      hint: noChoices && _typesLoading ? 'Memuat jenis...' : 'Pilih jenis',
+      icon: _typeIcon(widget.type),
       text: _selectedType == null ? '' : _typeLabel(_selectedType!),
-      onTap: _fixedEvidenceType ? null : _openTypeSelector,
-      validator: () => _selectedType == null ? 'Pilih jenis pengajuan' : null,
+      onTap: _fixedEvidenceType || noChoices ? null : _openTypeSelector,
+      validator: () => _selectedType == null && !noChoices ? 'Pilih jenis pengajuan' : null,
+    );
+    if (!noChoices || _typesLoading) return field;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        field,
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                _typesError ?? 'Belum ada jenis ijin yang aktif. Hubungi HR.',
+                style: const TextStyle(fontSize: 12, color: AppColors.error),
+              ),
+            ),
+            TextButton(onPressed: _loadMasterTypes, child: const Text('Coba lagi')),
+          ],
+        ),
+      ],
     );
   }
 
@@ -546,19 +426,19 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
     }
   }
 
-  Widget _dateField(String label, TextEditingController controller, {String? Function()? check}) {
-    return _PickerField(
+  Widget _dateField(String label, TextEditingController controller) {
+    return PickerField(
       label: label,
       hint: 'Pilih tanggal',
       icon: Icons.calendar_today_rounded,
       text: controller.text.isEmpty ? '' : requestDate(controller.text),
       onTap: () => _pickDate(controller),
-      validator: () => controller.text.isEmpty ? 'Pilih tanggal' : check?.call(),
+      validator: () => controller.text.isEmpty ? 'Pilih tanggal' : null,
     );
   }
 
   Widget _timeField(String label, TextEditingController controller, String fallback) {
-    return _PickerField(
+    return PickerField(
       label: label,
       hint: fallback,
       icon: Icons.access_time_rounded,
@@ -569,45 +449,19 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
   }
 
   Widget _buildDateFields() {
-    final days = _selectedDays();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _dateField(_isCuti ? 'Tanggal Mulai' : 'Tanggal', _dateController),
-        if (_isCuti) ...[
-          const SizedBox(height: 16),
-          _dateField(
-            'Tanggal Selesai',
-            _endDateController,
-            check: () => _dateController.text.isNotEmpty && days == null
-                ? 'Tanggal selesai lebih awal dari tanggal mulai'
-                : null,
-          ),
-          if (days != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              _overQuota
-                  ? 'Lama cuti $days hari, melebihi sisa saldo $_remainingDays hari. Kurangi lamanya.'
-                  : 'Lama cuti $days hari',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: _overQuota ? AppColors.error : AppColors.textSecondary,
-              ),
-            ),
+        _dateField('Tanggal', _dateController),
+        const SizedBox(height: 16),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: _timeField('Jam Mulai', _startTimeController, '08:00')),
+            const SizedBox(width: 12),
+            Expanded(child: _timeField('Jam Selesai', _endTimeController, '17:00')),
           ],
-        ],
-        if (_isPermissionForm) ...[
-          const SizedBox(height: 16),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: _timeField('Jam Mulai', _startTimeController, '08:00')),
-              const SizedBox(width: 12),
-              Expanded(child: _timeField('Jam Selesai', _endTimeController, '17:00')),
-            ],
-          ),
-        ],
+        ),
       ],
     );
   }
@@ -617,7 +471,7 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          _needsEvidence ? 'Foto Bukti' : 'Foto Bukti (opsional)',
+          _hasSavedPhoto ? 'Foto Bukti' : 'Foto Bukti (wajib)',
           style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: AppColors.textPrimary),
         ),
         const SizedBox(height: 6),
@@ -667,9 +521,12 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
                         children: [
                           const Icon(Icons.add_a_photo_outlined, size: 26, color: AppColors.textSecondary),
                           const SizedBox(height: 8),
-                          const Text(
-                            'Ambil foto atau pilih dari galeri',
-                            style: TextStyle(fontSize: 13, color: AppColors.textSecondary),
+                          Text(
+                            _hasSavedPhoto
+                                ? 'Foto sebelumnya tetap dipakai.\nKetuk untuk menggantinya.'
+                                : 'Ambil foto atau pilih dari galeri',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(fontSize: 13, color: AppColors.textSecondary),
                           ),
                         ],
                       ),
@@ -730,22 +587,13 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
-    if (_isCuti) {
-      if (_quotaExhausted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Kuota cuti tahun ini sudah habis, pengajuan tidak dapat dilanjutkan'), backgroundColor: AppColors.error),
-        );
-        return;
-      }
-      final days = _selectedDays();
-      if (!_quotaExhausted && days != null && _remaining != null && days > _remaining!) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Durasi cuti $days hari melebihi sisa kuota ($_remainingDays hari)'), backgroundColor: AppColors.error),
-        );
-        return;
-      }
+    if (_selectedType == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Jenis ijin belum bisa dipilih. Muat ulang daftarnya dulu.'), backgroundColor: AppColors.error),
+      );
+      return;
     }
-    if (_needsEvidence && _photoBytes == null) {
+    if (_needsEvidence && _photoBytes == null && !_hasSavedPhoto) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Foto bukti wajib dilampirkan'), backgroundColor: AppColors.error),
       );
@@ -756,59 +604,39 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
     try {
       dynamic result;
 
-      final photoBase64 = _photoBytes != null ? base64Encode(_photoBytes!) : null;
+      // Foto untuk jenis yang dipilih sebelumnya tidak ikut terkirim.
+      final photoBase64 = _needsEvidence && _photoBytes != null ? base64Encode(_photoBytes!) : null;
       final lat = _position?.latitude;
       final lng = _position?.longitude;
       final notes = _notesController.text.trim().isNotEmpty ? _notesController.text.trim() : null;
-      final startTime = _isPermissionForm ? _startTimeController.text.trim() : null;
-      final endTime = _isPermissionForm ? _endTimeController.text.trim() : null;
+      final startTime = _startTimeController.text.trim();
+      final endTime = _endTimeController.text.trim();
 
-      if (_isPermissionForm) {
-        if (_isEdit && widget.editItem is IjinModel) {
-          final item = widget.editItem as IjinModel;
-          result = await pengajuanService.updateIjin(
-            id: item.id,
-            permissionType: _selectedType!,
-            date: _dateController.text.trim(),
-            reason: _reasonController.text.trim(),
-            attachmentPhoto: photoBase64,
-            latitude: lat,
-            longitude: lng,
-            startTime: startTime,
-            endTime: endTime,
-          );
-        } else {
-          result = await pengajuanService.createIjin(
-            permissionType: _selectedType!,
-            date: _dateController.text.trim(),
-            reason: _reasonController.text.trim(),
-            notes: notes,
-            attachmentPhoto: photoBase64,
-            latitude: lat,
-            longitude: lng,
-            startTime: startTime,
-            endTime: endTime,
-          );
-        }
+      if (_isEdit && widget.editItem is IjinModel) {
+        final item = widget.editItem as IjinModel;
+        result = await pengajuanService.updateIjin(
+          id: item.id,
+          permissionType: _selectedType!,
+          date: _dateController.text.trim(),
+          reason: _reasonController.text.trim(),
+          attachmentPhoto: photoBase64,
+          latitude: lat,
+          longitude: lng,
+          startTime: startTime,
+          endTime: endTime,
+        );
       } else {
-        if (_isEdit && widget.editItem is CutiModel) {
-          final item = widget.editItem as CutiModel;
-          result = await pengajuanService.updateCuti(
-            id: item.id,
-            leaveType: _selectedType!,
-            startDate: _dateController.text.trim(),
-            endDate: _endDateController.text.trim(),
-            reason: _reasonController.text.trim(),
-          );
-        } else {
-          result = await pengajuanService.createCuti(
-            leaveType: _selectedType!,
-            startDate: _dateController.text.trim(),
-            endDate: _endDateController.text.trim(),
-            reason: _reasonController.text.trim(),
-            notes: notes,
-          );
-        }
+        result = await pengajuanService.createIjin(
+          permissionType: _selectedType!,
+          date: _dateController.text.trim(),
+          reason: _reasonController.text.trim(),
+          notes: notes,
+          attachmentPhoto: photoBase64,
+          latitude: lat,
+          longitude: lng,
+          startTime: startTime,
+          endTime: endTime,
+        );
       }
 
       if (!mounted) return;
@@ -826,6 +654,8 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(result.message), backgroundColor: AppColors.error),
         );
+        // Ditolak karena master baru saja berubah: ambil pilihan terbaru.
+        if (_isIjin && result.code == 422) _loadMasterTypes();
       }
     } catch (e) {
       if (!mounted) return;
@@ -834,66 +664,6 @@ class _PengajuanFormPageState extends State<PengajuanFormPage> {
         SnackBar(content: Text('Terjadi kesalahan: $e'), backgroundColor: AppColors.error),
       );
     }
-  }
-}
-
-/// Isian yang nilainya dipilih, bukan diketik (jenis, tanggal, jam). Tanpa
-/// [onTap] isinya terkunci. [validator] membaca nilai asli di halaman, karena
-/// [text] hanya tulisan yang ditampilkan.
-class _PickerField extends StatelessWidget {
-  final String label;
-  final String hint;
-  final IconData icon;
-  final String text;
-  final VoidCallback? onTap;
-  final String? Function() validator;
-
-  const _PickerField({
-    required this.label,
-    required this.hint,
-    required this.icon,
-    required this.text,
-    required this.onTap,
-    required this.validator,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return FormField<void>(
-      validator: (_) => validator(),
-      builder: (field) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: AppColors.textPrimary)),
-          const SizedBox(height: 6),
-          Semantics(
-            button: onTap != null,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(10),
-              onTap: onTap,
-              child: InputDecorator(
-                isEmpty: text.isEmpty,
-                decoration: InputDecoration(
-                  hintText: hint,
-                  // Pesan hilang begitu nilainya diisi, tanpa menunggu kirim ulang.
-                  errorText: field.hasError ? validator() : null,
-                  prefixIcon: Icon(icon, color: AppColors.textSecondary, size: 18),
-                  suffixIcon: onTap == null
-                      ? null
-                      : const Icon(Icons.keyboard_arrow_down_rounded, color: AppColors.textSecondary, size: 20),
-                ),
-                child: Text(
-                  text,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 13, color: AppColors.textPrimary),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
   }
 }
 
