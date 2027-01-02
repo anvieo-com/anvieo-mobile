@@ -6,6 +6,7 @@ import '../../core/widgets/state_panel.dart';
 import 'leave_form_page.dart';
 import 'models/pengajuan_models.dart';
 import 'request_labels.dart';
+import 'widgets/request_entry.dart';
 import 'widgets/request_list_page.dart';
 
 const _leaveIcon = Icons.event_busy_rounded;
@@ -80,23 +81,36 @@ class _CutiListPageState extends State<CutiListPage> with SingleTickerProviderSt
 
   static RequestEntry _toEntry(Map<String, dynamic> item) {
     final label = leaveTypeLabel(item['leave_type']?.toString());
-    final range = requestDateRange(item['start_date']?.toString(), item['end_date']?.toString());
+    final start = item['start_date']?.toString();
+    final end = item['end_date']?.toString();
     final days = item['total_days'] == null ? null : '${item['total_days']} hari';
-    final reason = item['reason']?.toString() ?? '-';
+    final reason = item['reason']?.toString().trim() ?? '';
     final isPaid = item['is_paid'] == true;
+    final isRange = end != null && end.isNotEmpty && end != start;
     return RequestEntry(
       id: item['id']?.toString() ?? '',
+      type: label,
+      icon: _leaveIcon,
       title: label,
-      subtitle: [range, ?days].join(' • '),
+      summary: reason,
+      schedule: [requestDateRange(start, end), ?days].join(' • '),
+      date: DateTime.tryParse(start ?? ''),
+      dateLabel: isRange ? requestDateRange(start, end) : requestFullDate(start),
       reason: reason,
       status: item['status']?.toString() ?? 'pending',
+      createdAt: item['created_at']?.toString(),
+      updatedAt: item['updated_at']?.toString(),
+      rejectionReason: (item['rejection_reason'] ?? item['rejected_reason'])?.toString(),
       note: isPaid ? 'Cuti dibayar' : null,
       noteIcon: Icons.payments_outlined,
-      details: [
-        ('Pembayaran', isPaid ? 'Dibayar' : 'Tidak dibayar'),
-        ('Alasan', reason),
-        ('Catatan', item['notes']?.toString()),
-        ('Alasan ditolak', (item['rejection_reason'] ?? item['rejected_reason'])?.toString()),
+      facts: [
+        if (isRange) ...[
+          (Icons.first_page_rounded, 'Mulai', requestFullDate(start)),
+          (Icons.last_page_rounded, 'Sampai', requestFullDate(end)),
+        ],
+        (Icons.timelapse_rounded, 'Lama', days),
+        (Icons.payments_outlined, 'Pembayaran', isPaid ? 'Dibayar' : 'Tidak dibayar'),
+        (Icons.notes_rounded, 'Catatan', item['notes']?.toString()),
       ],
     );
   }

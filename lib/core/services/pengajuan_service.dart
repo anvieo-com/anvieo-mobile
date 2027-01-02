@@ -44,6 +44,18 @@ class PengajuanService {
     }
   }
 
+  /// Satu ijin lengkap dengan foto buktinya, yang tidak ikut di daftar.
+  Future<ApiResponse> getIjin(String id) async {
+    try {
+      final response = await _client.dio.get('${AppConfig.pengajuanIjin}/$id');
+      return ApiResponse.fromJson(response.data, null);
+    } on DioException catch (e) {
+      return ApiResponse.fromDioError(e);
+    } catch (e) {
+      return ApiResponse(success: false, code: 500, message: 'Terjadi kesalahan: $e');
+    }
+  }
+
   Future<ApiResponse> listCuti({int page = 1, int perPage = 20, String? status}) async {
     try {
       final queryParams = <String, dynamic>{
